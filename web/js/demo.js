@@ -9,7 +9,9 @@
 // Sign in with any valid Saudi mobile; the OTP is any 6 digits. The number picks the role
 // (same numbers as scripts/seed-demo.sql):
 //   0500000105 parent with two children (one on a running trip, one already at school)
-//   0500000101 owner · 0500000102 driver · 0500000104 attendant · 0500000001 platform owner
+//   0500000101 owner · 0500000001 platform owner
+//   0500000102 driver: a running way-home trip (some children handed over, one on board, one absent)
+//              and a to-school trip later today · 0500000104 attendant on the same running trip
 //   any other number = new parent (name → consent → link with code 12345678)
 // =============================================================================
 
@@ -105,6 +107,7 @@ function buildWorld(phone) {
   while (!isSchoolDay(next)) next = addDays(next, 1);
   omar.absences.push({ id: 'demo-a1', day: next, direction: 'to_home', cancellable: true });
 
+  for (const c of [sara, omar]) c.today.forEach((d) => { d.resolution = null; });
   const isFamily = phone === '+966500000105';
   const person = isFamily
     ? { full_name: me.full_name, policy_version: 'v1', policy_accepted_at: iso(-40 * 24 * 60 * MIN) }
@@ -146,8 +149,8 @@ function buildHistory(child, me) {
     const day = addDays(today, -i);
     if (!isSchoolDay(day)) continue;
     const k = (i * 7 + seed) % 23;
-    const am = { trip_id: uid(), service_date: day, direction: 'to_school', trip_status: 'completed', board_method: 'code' };
-    const pm = { trip_id: uid(), service_date: day, direction: 'to_home', trip_status: 'completed', board_method: 'code' };
+    const am = { trip_id: uid(), service_date: day, direction: 'to_school', trip_status: 'completed', board_method: 'code', scheduled_at: at(day, '06:45') };
+    const pm = { trip_id: uid(), service_date: day, direction: 'to_home', trip_status: 'completed', board_method: 'code', scheduled_at: at(day, '13:00') };
     if (k === 4) {
       Object.assign(am, { child_status: 'absent', status_at: at(day, '05:40') });
       Object.assign(pm, { child_status: 'absent', status_at: at(day, '05:40') });
@@ -192,6 +195,64 @@ function distanceM(a, b) {
   return 2 * r * Math.asin(Math.sqrt(x));
 }
 
+
+// ------------------------------------------------------------ the crew (driver + attendant)
+// One shared world for the driver (0500000102) and the attendant (0500000104) in this tab, so
+// what one records the other sees. Rebuilt on page reload.
+const CREW = { driver: '+966500000102', attendant: '+966500000104', companyPhone: '+966500000101' };
+const CREW_SCHOOL = { id: 'demo-sc1', name: 'مدارس الربيع الأهلية', lat: 24.7742, lng: 46.7386 };
+let crewWorld = null;
+
+function buildCrewWorld() {
+  const stops = [
+    { id: 'demo-st1', seq: 1, name: 'شارع الأمير سلطان', lat: 24.7560, lng: 46.7120 },
+    { id: 'demo-st2', seq: 2, name: 'عند المسجد الكبير', lat: 24.7608, lng: 46.7184 },
+    { id: 'demo-st3', seq: 3, name: 'بجانب الحديقة', lat: 24.7650, lng: 46.7240 },
+  ];
+  const kid = (id, full_name, grade, board_code, stop, extra = {}) => ({
+    student_id: id, full_name, grade, board_code, stop_id: stop.id, stop_seq: stop.seq, stop_name: stop.name,
+    stop_lat: stop.lat, stop_lng: stop.lng, status: 'expected', boarded_at: null, dropped_at: null,
+    handed_to_name: null, handed_at: null, resolution: null, has_medical_note: false, handover_problem: null, ...extra,
+  });
+  const people = {
+    'demo-k1': { guardians: [{ id: 'demo-kg1', full_name: 'منى القحطاني', relation: 'mother', phone: '+966500000311' }], receivers: [] },
+    'demo-k2': { guardians: [{ id: 'demo-kg2', full_name: 'عبدالله الحربي', relation: 'father', phone: '+966500000312' }],
+      receivers: [{ id: 'demo-kr2', full_name: 'خالد الحربي', relation: 'العم' }] },
+    'demo-k3': { guardians: [{ id: 'demo-kg3', full_name: 'سلطان العنزي', relation: 'father', phone: '+966500000313' },
+      { id: 'demo-kg4', full_name: 'هند العنزي', relation: 'mother', phone: '+966500000314' }],
+    receivers: [{ id: 'demo-kr3', full_name: 'سعد العنزي', relation: 'الأخ' }, { id: 'demo-kr4', full_name: 'أم سعود', relation: 'الجدة' }] },
+    'demo-k4': { guardians: [{ id: 'demo-kg5', full_name: 'فهد الدوسري', relation: 'father', phone: '+966500000315' }], receivers: [] },
+    'demo-k5': { guardians: [{ id: 'demo-kg6', full_name: 'ماجد السبيعي', relation: 'father', phone: '+966500000316' }], receivers: [] },
+  };
+  const roster = () => [
+    kid('demo-k1', 'ريم القحطاني', 'الثاني', '731004', stops[0]),
+    kid('demo-k2', 'يزن الحربي', 'الرابع', '731018', stops[0]),
+    kid('demo-k3', 'فيصل العنزي', 'الخامس', '731025', stops[1], { has_medical_note: true }),
+    kid('demo-k4', 'لين الدوسري', 'الأول', '731033', stops[1]),
+    kid('demo-k5', 'تركي السبيعي', 'الثالث', '731047', stops[2]),
+  ];
+  const home = roster();
+  const set = (id, v) => Object.assign(home.find((x) => x.student_id === id), v);
+  set('demo-k1', { status: 'dropped', boarded_at: iso(-26 * MIN), dropped_at: iso(-9 * MIN), handed_to_name: 'منى القحطاني', handed_at: iso(-9 * MIN) });
+  set('demo-k2', { status: 'dropped', boarded_at: iso(-26 * MIN), dropped_at: iso(-8 * MIN), handed_to_name: 'خالد الحربي', handed_at: iso(-8 * MIN) });
+  set('demo-k3', { status: 'boarded', boarded_at: iso(-25 * MIN) });
+  set('demo-k4', { status: 'absent' });
+  set('demo-k5', { status: 'no_show' });
+  for (const k of home) Object.assign(k, structuredClone(people[k.student_id]));
+  const morning = roster().map((k) => ({ ...k, receivers: null, guardians: null }));
+  const base = { company_id: COMPANY.id, route_name: 'مسار حي الورود', school: CREW_SCHOOL, bus_label: 'باص 3', bus_plate: 'ر ي ض 1001', service_date: riyadhDay() };
+  return {
+    events: {},
+    medical: { 'demo-k3': 'ربو. معه بخاخ في الشنطة الأمامية، ويحتاجه إذا ضاق نفسه. (بيانات تجريبية)' },
+    trips: {
+      'demo-ct1': { ...base, trip_id: 'demo-ct1', direction: 'to_home', status: 'in_progress', scheduled_at: iso(-30 * MIN),
+        started_at: iso(-27 * MIN), ended_at: null, driver: CREW.driver, attendant: CREW.attendant, students: home },
+      'demo-ct2': { ...base, trip_id: 'demo-ct2', direction: 'to_school', status: 'planned', scheduled_at: iso(3 * 60 * MIN),
+        started_at: null, ended_at: null, driver: CREW.driver, attendant: null, students: morning },
+    },
+  };
+}
+
 export function createDemoBackend(ApiError) {
   console.warn('[busna] DEMO MODE: made-up local data, no server. Dev only.');
   document.documentElement.dataset.demo = '1';
@@ -213,6 +274,114 @@ export function createDemoBackend(ApiError) {
   const refreshTrackable = (c) => {
     c.trackable = c.location_sharing && c.today.some((d) => ['in_progress', 'blocked'].includes(d.trip_status)
       && ['expected', 'boarded'].includes(d.child_status));
+  };
+
+  // ------------------------------------------------------------ crew helpers
+  const CW = () => { if (!crewWorld) crewWorld = buildCrewWorld(); return crewWorld; };
+  const crewTrip = (id) => {
+    const tr = CW().trips[id];
+    const me = read().phone;
+    if (!tr || ![tr.driver, tr.attendant].includes(me)) fail('not_found');
+    return tr;
+  };
+  /** Same checks and answers as app.apply_trip_event (supabase/migrations/…0200_crew_screens.sql). */
+  const crewEvent = (e) => {
+    const w = CW();
+    const tr = crewTrip(e.trip_id);
+    const me = read().phone;
+    const p = e.payload || {};
+    if (['start', 'end', 'position'].includes(e.kind) && tr.attendant === me && tr.driver !== me) fail('driver_only');
+    if (e.kind === 'position') {
+      if (!['in_progress', 'blocked'].includes(tr.status)) fail('trip_not_running');
+      return { ok: true, near_notified: 0 };
+    }
+    if (!e.client_event_id) fail('invalid_input');
+    const prevEv = w.events[e.client_event_id];
+    if (prevEv) {
+      if (prevEv.trip_id !== tr.trip_id || prevEv.kind !== e.kind) fail('invalid_input');
+      return { ...prevEv.result, duplicate: true };
+    }
+    const at = new Date(Math.min(Date.now(), Math.max(Date.parse(e.client_ts || iso(0)), Date.parse(tr.started_at || iso(0))))).toISOString();
+    const running = ['in_progress', 'blocked'].includes(tr.status);
+    const find = () => {
+      const st = p.student_id ? tr.students.find((x) => x.student_id === p.student_id)
+        : tr.students.find((x) => x.board_code === String(p.code || '').replace(/\D/g, ''));
+      return st || fail('not_found');
+    };
+    let result;
+    let st = null;
+    let prev = null;
+    switch (e.kind) {
+      case 'start':
+        if (running) result = { ok: true, already: true, status: tr.status };
+        else if (tr.status === 'completed') fail('trip_completed');
+        else if (Date.now() < Date.parse(tr.scheduled_at) - 60 * MIN) fail('too_early');
+        else { Object.assign(tr, { status: 'in_progress', started_at: iso(0) }); result = { ok: true, status: 'in_progress' }; }
+        break;
+      case 'board':
+        if (tr.status !== 'in_progress') fail('trip_not_running');
+        st = find();
+        if (st.status === 'boarded') result = { ok: true, already: true, student_id: st.student_id, status: 'boarded' };
+        else if (st.status === 'dropped') fail('already_dropped');
+        else { prev = { ...st }; Object.assign(st, { status: 'boarded', boarded_at: at }); result = { ok: true, student_id: st.student_id, status: 'boarded' }; }
+        break;
+      case 'drop': {
+        if (!running) fail('trip_not_running');
+        st = find();
+        if (st.status === 'dropped') { result = { ok: true, already: true, student_id: st.student_id, status: 'dropped' }; break; }
+        if (st.status !== 'boarded') fail('not_on_board');
+        let who = null;
+        if (tr.direction === 'to_home') {
+          if (p.receiver_id) who = (st.receivers || []).find((x) => x.id === p.receiver_id) || fail('receiver_not_authorized');
+          else if (p.guardian_id) who = (st.guardians || []).find((x) => x.id === p.guardian_id) || fail('receiver_not_authorized');
+          else fail('receiver_required');
+        }
+        prev = { ...st };
+        Object.assign(st, { status: 'dropped', dropped_at: at, handed_to_name: who?.full_name || null, handed_at: who ? at : null, handover_problem: null });
+        result = { ok: true, student_id: st.student_id, status: 'dropped' };
+        if (who) Object.assign(result, { receiver_name: who.full_name, receiver_relation: who.relation });
+        break;
+      }
+      case 'not_boarded':
+        if (tr.status !== 'in_progress') fail('trip_not_running');
+        st = find();
+        if (st.status === 'no_show') result = { ok: true, already: true, student_id: st.student_id, status: 'no_show' };
+        else if (st.status !== 'expected') fail('invalid_state');
+        else { prev = { ...st }; st.status = 'no_show'; result = { ok: true, student_id: st.student_id, status: 'no_show' }; }
+        break;
+      case 'handover_problem':
+        if (tr.direction !== 'to_home' || !running) fail('trip_not_running');
+        if (!['unknown_receiver', 'no_receiver'].includes(p.problem)) fail('invalid_input');
+        st = find();
+        if (st.status !== 'boarded') fail('not_on_board');
+        st.handover_problem = p.problem;
+        result = { ok: true, student_id: st.student_id, status: 'boarded' };
+        break;
+      case 'end': {
+        if (tr.status === 'completed') { result = { ok: true, already: true, status: 'completed' }; break; }
+        if (!running) fail('trip_not_running');
+        const onboard = tr.students.filter((x) => x.status === 'boarded');
+        if (onboard.length) {
+          tr.status = 'blocked';
+          result = { ok: false, error: 'child_onboard', status: 'blocked',
+            students: onboard.map((x) => ({ student_id: x.student_id, full_name: x.full_name })).sort((a, b) => a.full_name.localeCompare(b.full_name)) };
+        } else if (p.bus_checked === false) {
+          result = { ok: false, error: 'bus_check_required', status: tr.status };
+        } else {
+          tr.students.forEach((x) => { if (x.status === 'expected') x.status = 'no_show'; });
+          Object.assign(tr, { status: 'completed', ended_at: iso(0) });
+          result = { ok: true, status: 'completed' };
+        }
+        break;
+      }
+      case 'emergency':
+        result = { ok: true };
+        break;
+      default:
+        fail('invalid_input');
+    }
+    w.events[e.client_event_id] = { trip_id: tr.trip_id, kind: e.kind, result, at: Date.now(), actor: me, student_id: st?.student_id || null, prev };
+    return result;
   };
 
   const rpcs = {
@@ -364,13 +533,68 @@ export function createDemoBackend(ApiError) {
         distance_m: Math.round(dist), eta_minutes: Math.max(1, Math.ceil((dist * 1.3) / (25 * 1000 / 60))),
       };
     },
+    // ------------------------------------------------------------------- crew
     my_trips_today() {
-      return [{
-        trip_id: 'demo-t1', company_id: COMPANY.id, route_name: 'مسار حي الورود', school_name: SCHOOL_GIRLS.name,
-        bus_plate: 'ر ي ض 1001', bus_label: 'باص 3', direction: 'to_school', status: 'in_progress',
-        started_at: iso(-16 * MIN), my_role: 'driver',
-        counts: { total: 12, expected: 5, boarded: 6, dropped: 0, no_show: 0, absent: 1 },
-      }];
+      const me = read().phone;
+      return Object.values(CW().trips).filter((tr) => [tr.driver, tr.attendant].includes(me))
+        .sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at))
+        .map((tr) => {
+          const n = (st) => tr.students.filter((x) => x.status === st).length;
+          return {
+            trip_id: tr.trip_id, company_id: tr.company_id, route_name: tr.route_name, school_name: tr.school.name,
+            bus_plate: tr.bus_plate, bus_label: tr.bus_label, direction: tr.direction, status: tr.status,
+            scheduled_at: tr.scheduled_at, start_opens_at: new Date(Date.parse(tr.scheduled_at) - 60 * MIN).toISOString(),
+            started_at: tr.started_at, ended_at: tr.ended_at, my_role: tr.driver === me ? 'driver' : 'attendant',
+            has_attendant: !!tr.attendant,
+            counts: { total: tr.students.length, expected: n('expected'), boarded: n('boarded'), dropped: n('dropped'),
+              no_show: n('no_show'), absent: n('absent') },
+          };
+        });
+    },
+    trip_roster({ p_trip }) {
+      const tr = crewTrip(p_trip);
+      const me = read().phone;
+      return {
+        trip_id: tr.trip_id, direction: tr.direction, status: tr.status, service_date: tr.service_date,
+        scheduled_at: tr.scheduled_at, started_at: tr.started_at, ended_at: tr.ended_at,
+        route_name: tr.route_name, bus_label: tr.bus_label, bus_plate: tr.bus_plate, school: tr.school,
+        company_phone: CREW.companyPhone, my_role: tr.driver === me ? 'driver' : 'attendant', has_attendant: !!tr.attendant,
+        students: tr.students,
+      };
+    },
+    sync_trip_events({ p_events }) {
+      if (!Array.isArray(p_events)) fail('invalid_input');
+      if (p_events.length > 200) fail('batch_too_large');
+      return p_events.map((e) => {
+        let r;
+        try { r = crewEvent(e); } catch (ex) { r = { ok: false, error: ex.code || 'invalid_input' }; }
+        return { ...r, client_event_id: e.client_event_id };
+      });
+    },
+    undo_trip_event({ p_trip, p_client_event_id }) {
+      const tr = crewTrip(p_trip);
+      const ev = CW().events[p_client_event_id];
+      if (!ev || ev.trip_id !== tr.trip_id || ev.actor !== read().phone) fail('not_found');
+      if (ev.undone) return { ok: true, already: true, student_id: ev.student_id };
+      if (!['board', 'drop', 'not_boarded'].includes(ev.kind) || !ev.prev) fail('invalid_state');
+      if (Date.now() - ev.at > 10_000) fail('undo_expired');
+      const st = tr.students.find((x) => x.student_id === ev.student_id);
+      if (st.status !== ev.result.status) fail('invalid_state');
+      Object.assign(st, ev.prev);
+      ev.undone = true;
+      return { ok: true, student_id: st.student_id, status: st.status, cancelled_notifications: 1 };
+    },
+    push_position({ p_trip }) {
+      const tr = crewTrip(p_trip);
+      if (tr.driver !== read().phone) fail('driver_only');
+      if (!['in_progress', 'blocked'].includes(tr.status)) fail('trip_not_running');
+      return { ok: true, near_notified: 0 };
+    },
+    student_medical({ p_student }) {
+      const known = Object.values(CW().trips).some((tr) => tr.students.some((x) => x.student_id === p_student));
+      if (!known) return { allowed: false };
+      const notes = CW().medical[p_student] || null;
+      return { allowed: true, student_id: p_student, has_notes: !!notes, notes };
     },
   };
 
@@ -408,6 +632,7 @@ export function createDemoBackend(ApiError) {
 
     async rpc(name, args = {}) {
       await wait(120);
+      if (!navigator.onLine) throw new ApiError('network'); // behaves like the real client offline
       if (!read()) throw new ApiError('session_expired');
       const fn = rpcs[name];
       if (!fn) throw new ApiError('not_found');

@@ -39,6 +39,7 @@ test('end_trip is refused while a child is on board; trip blocked; alert for dri
   assert.deepEqual(ok, { ok: true, status: 'completed' });
   const [omar] = await db.admin('select status from public.trip_students where trip_id = $1 and student_id = $2', [trip, IDS.omar]);
   assert.equal(omar.status, 'no_show');
+  await db.releaseHeld();
   const kinds = await db.as(IDS.parentA1, `select kind, student_id from public.notifications where trip_id = $1 order by created_at, kind`, [trip]);
   assert.deepEqual(kinds.map((k) => k.kind).sort(), ['boarded', 'dropped', 'not_boarded']);
   const [alert] = await db.admin('select resolved_at from public.alerts where trip_id = $1', [trip]);
@@ -82,6 +83,7 @@ test('way home: hand over only to a linked guardian or a receiver on the list', 
   assert.ok(row.handed_at instanceof Date);
   assert.equal(row.dropped_by, IDS.attendantA);
 
+  await db.releaseHeld();
   const notes = await db.as(IDS.parentA1, `select data from public.notifications where trip_id = $1 and kind = 'dropped' and student_id = $2`, [trip, IDS.sara]);
   assert.equal(notes.length, 1);
   assert.equal(notes[0].data.receiver_name, father.full_name);
@@ -102,6 +104,7 @@ test('way home: unknown receiver / nobody there keeps the child on board and ale
   await db.rpc(IDS.attendantA, 'report_handover_problem', { p_trip: trip, p_student: IDS.sara, p_problem: 'no_receiver' });
   const alerts = await db.as(IDS.ownerA, `select kind from public.alerts where trip_id = $1 order by created_at, kind`, [trip]);
   assert.deepEqual(alerts.map((a) => a.kind).sort(), ['no_receiver', 'unknown_receiver']);
+  await db.releaseHeld();
   const n = await db.as(IDS.parentA1, `select kind from public.notifications where trip_id = $1 and student_id = $2 order by kind`, [trip, IDS.sara]);
   assert.deepEqual(n.map((x) => x.kind), ['boarded', 'no_receiver']);
   const [ts] = await db.admin('select status from public.trip_students where trip_id = $1 and student_id = $2', [trip, IDS.sara]);
@@ -114,6 +117,7 @@ test('not boarded: parent notified; on the way home the company gets a missed_pi
   await db.rpc(IDS.driverA, 'start_trip', { p_trip: trip });
   const r = await db.rpc(IDS.attendantA, 'mark_not_boarded', { p_trip: trip, p_student: IDS.omar });
   assert.equal(r.status, 'no_show');
+  await db.releaseHeld();
   const n = await db.as(IDS.parentA1, `select kind from public.notifications where trip_id = $1 and student_id = $2`, [trip, IDS.omar]);
   assert.deepEqual(n.map((x) => x.kind), ['not_boarded']);
   const a = await db.as(IDS.ownerA, `select kind from public.alerts where trip_id = $1`, [trip]);
@@ -157,8 +161,10 @@ test('sync_trip_events is idempotent and re-checks every event', () => withDb(as
   assert.equal((await db.rpc(IDS.driverA, 'sync_trip_events', { p_events: driverEvents.slice(0, 1) }))[0].duplicate, true);
   const [cnt] = await db.admin('select count(*)::int n from public.trip_events where trip_id = $1', [trip]);
   assert.equal(cnt.n, 2);
-  const [ts] = await db.admin('select boarded_at from public.trip_students where trip_id = $1 and student_id = $2', [trip, IDS.sara]);
-  assert.equal(ts.boarded_at.getTime(), new Date(events[0].client_ts).getTime());
+  // F-4: the start is server time, so an offline record from before it is clamped to the start
+  const [ts] = await db.admin(`select x.boarded_at, t.started_at from public.trip_students x join public.trips t on t.id = x.trip_id
+                                where x.trip_id = $1 and x.student_id = $2`, [trip, IDS.sara]);
+  assert.equal(ts.boarded_at.getTime(), ts.started_at.getTime());
   // one "boarded" notification even after replay
   assert.equal((await db.admin(`select count(*)::int n from public.notifications where trip_id = $1 and kind = 'boarded'`, [trip]))[0].n, 1);
   // a different event reusing an id of another kind is rejected

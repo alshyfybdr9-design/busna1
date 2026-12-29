@@ -151,6 +151,12 @@ export function childStatus(c, live = null) {
     const both = am && pm && am.child_status === 'absent' && pm.child_status === 'absent' && cur === am;
     return { headline: fill(H.statusAbsent, { trip: both ? t.common.tripBoth : tripName(cur.direction) }), tone: 'neutral', iconName: 'i-minus' };
   }
+  // 7a. the company took the child it could not hand over (F-3)
+  if (cur.direction === 'to_home' && cur.child_status === 'dropped' && cur.resolution) {
+    const R = t.added.resolved;
+    const head = { returned_to_school: R.statusSchool, returned_to_office: R.statusOffice, handed_to_guardian_at_office: R.statusGuardian }[cur.resolution] || R.statusOffice;
+    return { headline: head, caption: fill(R.statusCaption, { time: formatTime(cur.dropped_at) }), tone: 'attention', iconName: 'i-info' };
+  }
   // 7. handed over at home
   if (cur.direction === 'to_home' && cur.child_status === 'dropped') {
     return {
@@ -863,6 +869,10 @@ function notificationText(n) {
         ? { icon: 'i-alert', danger: true, title: fill(N.didNotBoardSchool.title, { name }), body: fill(N.didNotBoardSchool.body, { time }) }
         : { icon: 'i-alert', danger: true, title: fill(N.didNotBoard.title, { name }), body: fill(N.didNotBoard.body, { time }) };
     case 'no_receiver': return { icon: 'i-alert', danger: true, title: fill(N.noReceiver.title, { name }), body: N.noReceiver.body };
+    case 'resolved': {
+      const R = t.added.resolved;
+      return { icon: 'i-info', title: fill(R.title, { name }), body: fill(R[d.resolution] || R.returned_to_office, { name, time }) };
+    }
     case 'announcement': return { icon: 'i-megaphone', title: fill(N.announcement.title, { company: n.company_name }), body: d.text || '' };
     default: return null; // payments etc. are not shown until that part exists
   }

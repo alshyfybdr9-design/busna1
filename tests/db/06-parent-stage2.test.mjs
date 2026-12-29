@@ -82,6 +82,7 @@ test('my_notifications: own rows only, newest first, with child and company name
   const trip = await db.tripId(IDS.routeA1, 'to_school');
   await db.rpc(IDS.driverA, 'start_trip', { p_trip: trip });
   await db.rpc(IDS.attendantA, 'record_board', { p_trip: trip, p_student: IDS.sara });
+  await db.releaseHeld();
   const mine = await db.rpc(IDS.parentA1, 'my_notifications', {});
   assert.ok(mine.unread >= 1);
   const boarded = mine.items.find((n) => n.kind === 'boarded');

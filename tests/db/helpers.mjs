@@ -93,6 +93,15 @@ class Db {
     );
     return rows[0]?.id;
   }
+
+  /**
+   * Parents' notifications for crew records are held for the 10-second undo window
+   * (notifications.deliver_after). now() is fixed inside a test transaction, so tests
+   * "let the window pass" by moving held rows into the past.
+   */
+  async releaseHeld() {
+    await this.admin(`update public.notifications set deliver_after = now() - interval '1 second' where deliver_after > now()`);
+  }
 }
 
 /** Run fn(db) inside a transaction that is always rolled back. */

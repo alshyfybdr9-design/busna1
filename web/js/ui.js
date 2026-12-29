@@ -36,11 +36,40 @@ export function ltr(text) {
   return h('bdi', { dir: 'ltr' }, text);
 }
 
-export function toast(text, { danger = false } = {}) {
+/**
+ * Toast with one action button (e.g. «تراجع» for 10 s after a crew record, ux.md §12).
+ * label(remainingSeconds) gives the button text; returns { el, dismiss }.
+ */
+export function actionToast(text, { label, onAction, duration = 10, iconName = 'i-check-circle' } = {}) {
+  const region = document.getElementById('toasts');
+  const btn = h('button', { class: 'toast__action', type: 'button', 'aria-label': t.a11y.undo }, label(duration));
+  btn.style.whiteSpace = 'nowrap';
+  btn.style.flex = 'none';
+  const el = h('div', { class: 'toast', role: 'status' }, icon(iconName), h('span', {}, text), btn);
+  let left = duration;
+  let gone = false;
+  const dismiss = () => {
+    if (gone) return;
+    gone = true;
+    clearInterval(timer);
+    el.classList.add('is-leaving');
+    el.addEventListener('animationend', () => el.remove(), { once: true });
+    setTimeout(() => el.remove(), 600);
+  };
+  const timer = setInterval(() => {
+    left -= 1;
+    if (left <= 0) dismiss(); else btn.textContent = label(left);
+  }, 1000);
+  btn.addEventListener('click', () => { dismiss(); onAction(); });
+  region?.append(el);
+  return { el, dismiss };
+}
+
+export function toast(text, { danger = false, iconName = null } = {}) {
   const region = document.getElementById('toasts');
   if (!region) return;
   const el = h('div', { class: danger ? 'toast toast--danger' : 'toast', role: 'status' },
-    icon(danger ? 'i-alert' : 'i-check-circle'), h('span', {}, text));
+    icon(iconName || (danger ? 'i-alert' : 'i-check-circle')), h('span', {}, text));
   region.append(el);
   setTimeout(() => {
     el.classList.add('is-leaving');
@@ -77,6 +106,14 @@ export function errorText(err) {
     case 'child_onboard': return A.childOnboard;
     case 'receiver_required': return A.receiverRequired;
     case 'driver_only': return A.driverOnly;
+    case 'too_early': return A.tooEarly;
+    case 'already_dropped': return A.alreadyRecorded;
+    case 'not_on_board': return A.notOnBoard;
+    case 'invalid_state': return A.invalidState;
+    case 'receiver_not_authorized': return A.receiverNotAuthorized;
+    case 'invalid_time': return A.invalidTime;
+    case 'trip_completed': return A.tripCompleted;
+    case 'undo_expired': return t.attendant.trip.undoExpired;
     default: return t.errors.generic;
   }
 }
@@ -163,7 +200,9 @@ export function updateOfflineBar() {
     return;
   }
   if (existing) return;
-  const bar = h('div', { class: 'offline-bar', role: 'status' }, icon('i-wifi-off'), h('span', {}, t.common.offlineStale));
+  // crew screens keep working offline, so they say so (ux.md §6 D3) instead of "may be old"
+  const text = root.querySelector('[data-crew]') ? `${t.crew.offlineBanner} ${t.crew.offlineParentsNote}` : t.common.offlineStale;
+  const bar = h('div', { class: 'offline-bar', role: 'status' }, icon('i-wifi-off'), h('span', {}, text));
   const top = root.querySelector('.topbar');
   if (top) top.after(bar); else root.prepend(bar);
 }

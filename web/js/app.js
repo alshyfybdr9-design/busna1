@@ -9,6 +9,7 @@ import {
   updateOfflineBar, listGroup, listRow,
 } from './ui.js';
 import { initParent, routeParent, leaveScreen, applyTheme, resetParentCache } from './parent.js';
+import { initCrew, routeCrew, leaveCrew, resetCrew } from './crew.js';
 
 const ROLE_KEY = 'busna.role';
 
@@ -232,7 +233,7 @@ function viewRolePicker(homes) {
       listGroup({ rows }))));
 }
 
-/** Placeholder for the crew / company / platform homes until their screens are built. */
+/** Placeholder for the company / platform homes until their screens are built. */
 async function viewRoleHome(home) {
   if (!state.session) {
     try { await loadSession(); } catch (ex) { renderError(ex, () => viewRoleHome(home)); return; }
@@ -256,6 +257,7 @@ async function viewRoleHome(home) {
 }
 
 async function doSignOut() {
+  await resetCrew(); // sends queued crew records if it can, then forgets trip data (R-85)
   try { await state.backend.signOut(); } finally {
     clearLocalAppData();
     resetParentCache();
@@ -283,18 +285,19 @@ const ROUTES = {
   '/otp': viewOtp,
   '/home': viewHome,
   '/switch-role': () => { localStorage.removeItem(ROLE_KEY); viewRolePicker(homesOf(state.session || {})); },
-  '/crew': () => viewRoleHome('crew'),
   '/company': () => viewRoleHome('company'),
   '/platform': () => viewRoleHome('platform'),
 };
 
 async function route() {
   leaveScreen();
+  leaveCrew();
   const path = (location.hash.replace(/^#/, '').split('?')[0]) || '/home';
   const signedIn = !!(await state.backend.getSession());
   if (!signedIn && !PUBLIC_ROUTES.has(path)) { location.hash = '#/signin'; return; }
   if (signedIn && PUBLIC_ROUTES.has(path)) { location.hash = '#/home'; return; }
   if (await routeParent(path)) return;
+  if (await routeCrew(path)) return;
   (ROUTES[path] || viewHome)();
 }
 
@@ -310,14 +313,16 @@ async function start() {
   state.backend.onAuthChange((event) => {
     if (event === 'SIGNED_OUT') { state.session = null; resetParentCache(); }
   });
-  initParent({
+  const screenCtx = {
     backend: state.backend,
     session: () => state.session,
     reloadSession: loadSession,
     signOut: doSignOut,
     expired: sessionExpired,
     homesOf,
-  });
+  };
+  initParent(screenCtx);
+  initCrew(screenCtx);
   window.addEventListener('hashchange', route);
   route();
 
