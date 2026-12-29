@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- App icon source (PLACEHOLDER). Full-bleed primary blue, white «ب»+bus mark inside the
+       maskable safe zone (central 80% circle). Rendered to icon-192.png, icon-512.png, apple-touch-icon.png. -->
+  <defs>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect x="0" y="0" width="512" height="512" fill="#fff"/>
+      <rect x="190" y="170" width="132" height="50" rx="12" fill="#000"/>
+      <circle cx="202" cy="250" r="9" fill="#000"/>
+      <circle cx="310" cy="250" r="9" fill="#000"/>
+      <rect x="232" y="242" width="48" height="16" rx="8" fill="#000"/>
+    </mask>
+  </defs>
+  <rect width="512" height="512" fill="#0071E3"/>
+  <g transform="translate(256 258) scale(0.72) translate(-256 -300)">
+    <g fill="#FFFFFF">
+      <rect x="168" y="146" width="176" height="132" rx="28" mask="url(#cut)"/>
+      <rect x="186" y="270" width="34" height="28" rx="10"/>
+      <rect x="292" y="270" width="34" height="28" rx="10"/>
+      <circle cx="256" cy="424" r="30"/>
+    </g>
+    <path d="M428 188 V258 C428 306 396 336 348 336 H164 C114 336 84 304 84 250"
+          fill="none" stroke="#FFFFFF" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

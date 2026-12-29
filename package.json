@@ -1,0 +1,19 @@
+{
+  "name": "busna-schools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "باصنا للمدارس — school transport PWA (plain ES modules + Supabase)",
+  "type": "module",
+  "scripts": {
+    "db:reset": "bash scripts/db-reset.sh --seed",
+    "db:migrate": "bash scripts/db-reset.sh",
+    "test": "node --test --test-concurrency=1 \"tests/db/*.test.mjs\"",
+    "vendor": "esbuild node_modules/@supabase/supabase-js/dist/index.mjs --bundle --format=esm --platform=browser --target=es2020 --minify --legal-comments=eof --banner:js=\"/* @supabase/supabase-js (MIT) bundled by: npm run vendor. Do not edit. */\" --outfile=web/vendor/supabase.js",
+    "serve": "python3 -m http.server 8080 --bind 127.0.0.1 --directory web"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "esbuild": "^0.28.2",
+    "pg": "^8.23.1"
+  }
+}

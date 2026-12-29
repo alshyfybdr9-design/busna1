@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="40 84 432 432" width="432" height="432" role="img" aria-labelledby="busna-logo-title">
+  <title id="busna-logo-title">باصنا</title>
+  <!-- PLACEHOLDER logo: the letter «ب» with a bus inside it.
+       Swap 1:1 with the official busna-logo.svg (keep the file name logo.svg). -->
+  <defs>
+    <mask id="busna-bus-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect x="0" y="0" width="512" height="512" fill="#fff"/>
+      <rect x="190" y="170" width="132" height="50" rx="12" fill="#000"/>
+      <circle cx="202" cy="250" r="9" fill="#000"/>
+      <circle cx="310" cy="250" r="9" fill="#000"/>
+      <rect x="232" y="242" width="48" height="16" rx="8" fill="#000"/>
+    </mask>
+  </defs>
+  <g fill="#0071E3">
+    <!-- bus body -->
+    <rect x="168" y="146" width="176" height="132" rx="28" mask="url(#busna-bus-cut)"/>
+    <!-- wheels -->
+    <rect x="186" y="270" width="34" height="28" rx="10"/>
+    <rect x="292" y="270" width="34" height="28" rx="10"/>
+    <!-- the dot of «ب» -->
+    <circle cx="256" cy="424" r="30"/>
+  </g>
+  <!-- the bowl of «ب» -->
+  <path d="M428 188 V258 C428 306 396 336 348 336 H164 C114 336 84 304 84 250"
+        fill="none" stroke="#0071E3" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

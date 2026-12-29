@@ -1,0 +1,23 @@
+/* Design gallery only (web/design-gallery.html). Not part of the app. Do not load in app pages. */
+/* Gallery-only helpers (not part of the design system) */
+.g-section { margin-block: var(--space-9) 0; }
+.g-section > h2 { font-size: var(--text-title-2); margin-block-end: var(--space-1); }
+.g-section > .g-desc { color: var(--color-text-secondary); font-size: var(--text-subhead); margin-block-end: var(--space-4); }
+.g-label { font-size: var(--text-footnote); color: var(--color-text-secondary); margin-block: var(--space-5) var(--space-2); font-weight: var(--weight-semibold); }
+.g-frame { position: relative; border-radius: var(--radius-card); overflow: hidden; background: var(--color-bg); outline: 1px solid var(--color-border); }
+.g-frame .tabbar { position: static; }
+.g-frame .topbar { position: relative; }
+.g-frame .toptabs { position: relative; inset-block-start: 0; }
+.g-frame .offline-bar { position: relative; inset-block-start: 0; }
+.g-map { block-size: 600px; }
+.g-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
+.g-swatch { border-radius: 12px; overflow: hidden; background: var(--color-card); box-shadow: var(--shadow-1); font-size: var(--text-caption); }
+.g-swatch i { display: block; block-size: 44px; border-block-end: var(--hairline) solid var(--color-border); }
+.g-swatch span { display: block; padding: 6px 8px; line-height: 1.35; }
+.g-swatch code { font-family: var(--font-mono); color: var(--color-text-secondary); font-size: 10.5px; direction: ltr; display: block; text-align: right; }
+.g-icons { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--space-2); }
+.g-icons figure { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: var(--space-3) 2px; background: var(--color-card); border-radius: 12px; font-size: 10.5px; color: var(--color-text-secondary); direction: ltr; }
+.g-icons .icon { color: var(--color-text); }
+.g-head { display: flex; align-items: center; gap: var(--space-3); padding-block: var(--space-4) var(--space-2); }
+.g-head img { block-size: 48px; }
+.g-theme { position: sticky; inset-block-start: 0; z-index: 500; padding: var(--space-2) 0; background: var(--color-bg); }

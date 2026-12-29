@@ -1,0 +1,291 @@
+/* =========================================================================
+   باصنا للمدارس — Design tokens
+   Owner: Design team. Plain CSS custom properties, no build step.
+   Rules: no gradients, no green. Blue + white, Apple style.
+   Theme: follows the system by default. Force with
+   <html data-theme="light"> or <html data-theme="dark">.
+   ========================================================================= */
+
+:root {
+  color-scheme: light dark;
+
+  /* ---------- Color: surfaces ---------- */
+  --color-bg: #F2F2F7;              /* page background (grouped) */
+  --color-card: #FFFFFF;            /* cards, list groups, sheets */
+  --color-card-elevated: #FFFFFF;   /* popovers, dialogs */
+  --color-fill: #E9E9EE;            /* neutral control fill (segmented, chips, skeleton) */
+  --color-fill-strong: #D9D9DF;     /* pressed fill, switch off */
+  --color-border: #E5E5EA;          /* hairlines, separators, input border */
+  --color-border-strong: #C7C7CC;   /* input border on white */
+  --color-bar-bg: rgba(249, 249, 251, 0.78); /* translucent top/tab bar */
+  --color-bar-solid: #F9F9FB;       /* fallback when blur unsupported */
+  --color-overlay: rgba(0, 0, 0, 0.40);
+  --color-map-bg: #E6E9EF;          /* placeholder under map tiles */
+  --color-map-road: #FFFFFF;        /* placeholder roads (before tiles load) */
+
+  /* ---------- Color: text ---------- */
+  --color-text: #1D1D1F;
+  --color-text-secondary: #66666B;  /* 5.1:1 on bg, 5.7:1 on card */
+  --color-text-tertiary: #6E6E73;   /* placeholders, captions (5.0:1 on card) */
+  --color-text-inverse: #FFFFFF;
+  --color-link: #0058B0;            /* links, plain buttons, small blue text */
+
+  /* ---------- Color: brand ---------- */
+  --color-primary: #0071E3;         /* fills only: buttons, active states, icons */
+  --color-primary-pressed: #0062C4;
+  --color-on-primary: #FFFFFF;      /* 4.7:1 on primary */
+  --color-primary-soft: #E8F2FD;    /* soft blue background */
+  --color-primary-soft-pressed: #D6E7FB;
+  --color-on-primary-soft: #0058B0; /* text on soft blue: 6.1:1 */
+  --color-primary-text: #0058B0;    /* blue text that must pass AA on any surface */
+
+  /* ---------- Color: status ---------- */
+  --color-danger: #C4281C;          /* text + icons */
+  --color-danger-fill: #C4281C;     /* filled danger buttons (white text 5.7:1) */
+  --color-danger-pressed: #A82015;
+  --color-on-danger: #FFFFFF;
+  --color-danger-soft: #FBEAE8;
+  --color-on-danger-soft: #B0241A;
+
+  --color-warning: #8A5A00;         /* amber text (never green) */
+  --color-warning-icon: #C27C00;
+  --color-warning-soft: #FFF4DE;
+  --color-on-warning-soft: #7A4F00;
+
+  /* "Info / OK / arrived" states use blue, never green */
+  --color-info-soft: var(--color-primary-soft);
+  --color-on-info-soft: var(--color-on-primary-soft);
+
+  --color-neutral-soft: #E9E9EE;
+  --color-on-neutral-soft: #55555A;
+
+  /* ---------- Color: avatars (soft bg + dark text, no green) ---------- */
+  --avatar-1-bg: #E3ECFB; --avatar-1-fg: #1E4FA8; /* blue   */
+  --avatar-2-bg: #E8E8FA; --avatar-2-fg: #3B3FA0; /* indigo */
+  --avatar-3-bg: #F4E6F8; --avatar-3-fg: #7A2E8E; /* purple */
+  --avatar-4-bg: #FBE6EE; --avatar-4-fg: #A3235A; /* pink   */
+  --avatar-5-bg: #FDEBD9; --avatar-5-fg: #8F4A00; /* orange */
+
+  /* ---------- Focus ---------- */
+  --focus-ring-color: #0071E3;
+  --focus-ring: 0 0 0 3px var(--color-bg), 0 0 0 5px var(--focus-ring-color);
+
+  /* ---------- Typography ---------- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Arabic", "SF Pro Text",
+    "IBM Plex Sans Arabic", "Segoe UI", "Noto Sans Arabic", Tahoma, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Type scale tuned for Arabic: larger sizes, roomier line-height */
+  --text-large-title: 2rem;      /* 32px */
+  --text-title-1: 1.625rem;      /* 26px */
+  --text-title-2: 1.375rem;      /* 22px */
+  --text-title-3: 1.1875rem;     /* 19px */
+  --text-headline: 1.0625rem;    /* 17px semibold */
+  --text-body: 1.0625rem;        /* 17px */
+  --text-callout: 1rem;          /* 16px */
+  --text-subhead: 0.9375rem;     /* 15px */
+  --text-footnote: 0.8125rem;    /* 13px */
+  --text-caption: 0.75rem;       /* 12px — smallest allowed */
+
+  --leading-tight: 1.3;          /* large titles */
+  --leading-snug: 1.45;          /* titles, buttons */
+  --leading-normal: 1.6;         /* body Arabic text */
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* ---------- Spacing (4pt grid) ---------- */
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  --space-9: 48px;
+  --space-10: 64px;
+  --gutter: 16px;                /* page side padding on phones */
+  --content-max: 640px;          /* parent / driver / attendant screens */
+  --content-max-wide: 1200px;    /* company owner dashboard */
+
+  /* ---------- Radii ---------- */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-input: 12px;
+  --radius-button: 14px;
+  --radius-md: 16px;
+  --radius-card: 20px;
+  --radius-sheet: 28px;
+  --radius-pill: 999px;
+
+  /* ---------- Sizes ---------- */
+  --tap-min: 44px;
+  --button-height: 50px;
+  --input-height: 50px;
+  --topbar-height: 52px;
+  --tabbar-height: 56px;
+  --icon-size: 24px;
+
+  /* ---------- Shadows (very light) ---------- */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 1px rgba(0, 0, 0, 0.02);
+  --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.10), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --hairline: 0.5px;
+
+  /* ---------- Z-index ---------- */
+  --z-base: 0;
+  --z-raised: 1;
+  --z-sticky: 10;
+  --z-map-controls: 50;
+  --z-bar: 100;          /* top bar, tab bar */
+  --z-sheet: 200;        /* map bottom sheet */
+  --z-overlay: 300;      /* dialog backdrop */
+  --z-dialog: 310;
+  --z-toast: 400;
+  --z-offline: 450;
+
+  /* ---------- Safe areas ---------- */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* ---------- Motion ---------- */
+  --dur-fast: 120ms;
+  --dur: 220ms;
+  --dur-slow: 380ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.25, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);   /* iOS sheet feel */
+}
+
+/* ---------- Dark theme values (shared by both selectors below) ---------- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-bg: #000000;
+    --color-card: #1C1C1E;
+    --color-card-elevated: #2C2C2E;
+    --color-fill: #2C2C2E;
+    --color-fill-strong: #3A3A3C;
+    --color-border: #38383A;
+    --color-border-strong: #48484A;
+    --color-bar-bg: rgba(22, 22, 24, 0.78);
+    --color-bar-solid: #161618;
+    --color-overlay: rgba(0, 0, 0, 0.60);
+    --color-map-bg: #1A1D22;
+    --color-map-road: #30343C;
+
+    --color-text: #F5F5F7;
+    --color-text-secondary: #A1A1A6;
+    --color-text-tertiary: #8E8E93;
+    --color-text-inverse: #1D1D1F;
+    --color-link: #6CB4FF;
+
+    --color-primary: #0A6FE0;
+    --color-primary-pressed: #0A62C6;
+    --color-on-primary: #FFFFFF;
+    --color-primary-soft: #0A2A4A;
+    --color-primary-soft-pressed: #0E355C;
+    --color-on-primary-soft: #6CB4FF;
+    --color-primary-text: #6CB4FF;
+
+    --color-danger: #FF6961;
+    --color-danger-fill: #D93A2E;
+    --color-danger-pressed: #BF3227;
+    --color-on-danger: #FFFFFF;
+    --color-danger-soft: #3B1512;
+    --color-on-danger-soft: #FF8A84;
+
+    --color-warning: #FFC56B;
+    --color-warning-icon: #FFB340;
+    --color-warning-soft: #3A2A08;
+    --color-on-warning-soft: #FFC56B;
+
+    --color-neutral-soft: #2C2C2E;
+    --color-on-neutral-soft: #A1A1A6;
+
+    --avatar-1-bg: #12305A; --avatar-1-fg: #9CC7FF;
+    --avatar-2-bg: #24265A; --avatar-2-fg: #B3B6FF;
+    --avatar-3-bg: #3A1F45; --avatar-3-fg: #E0A8F0;
+    --avatar-4-bg: #46182C; --avatar-4-fg: #FFA8C8;
+    --avatar-5-bg: #46280F; --avatar-5-fg: #FFC08A;
+
+    --focus-ring-color: #6CB4FF;
+
+    --shadow-1: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+    --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+    --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: #000000;
+  --color-card: #1C1C1E;
+  --color-card-elevated: #2C2C2E;
+  --color-fill: #2C2C2E;
+  --color-fill-strong: #3A3A3C;
+  --color-border: #38383A;
+  --color-border-strong: #48484A;
+  --color-bar-bg: rgba(22, 22, 24, 0.78);
+  --color-bar-solid: #161618;
+  --color-overlay: rgba(0, 0, 0, 0.60);
+  --color-map-bg: #1A1D22;
+  --color-map-road: #30343C;
+
+  --color-text: #F5F5F7;
+  --color-text-secondary: #A1A1A6;
+  --color-text-tertiary: #8E8E93;
+  --color-text-inverse: #1D1D1F;
+  --color-link: #6CB4FF;
+
+  --color-primary: #0A6FE0;
+  --color-primary-pressed: #0A62C6;
+  --color-on-primary: #FFFFFF;
+  --color-primary-soft: #0A2A4A;
+  --color-primary-soft-pressed: #0E355C;
+  --color-on-primary-soft: #6CB4FF;
+  --color-primary-text: #6CB4FF;
+
+  --color-danger: #FF6961;
+  --color-danger-fill: #D93A2E;
+  --color-danger-pressed: #BF3227;
+  --color-on-danger: #FFFFFF;
+  --color-danger-soft: #3B1512;
+  --color-on-danger-soft: #FF8A84;
+
+  --color-warning: #FFC56B;
+  --color-warning-icon: #FFB340;
+  --color-warning-soft: #3A2A08;
+  --color-on-warning-soft: #FFC56B;
+
+  --color-neutral-soft: #2C2C2E;
+  --color-on-neutral-soft: #A1A1A6;
+
+  --avatar-1-bg: #12305A; --avatar-1-fg: #9CC7FF;
+  --avatar-2-bg: #24265A; --avatar-2-fg: #B3B6FF;
+  --avatar-3-bg: #3A1F45; --avatar-3-fg: #E0A8F0;
+  --avatar-4-bg: #46182C; --avatar-4-fg: #FFA8C8;
+  --avatar-5-bg: #46280F; --avatar-5-fg: #FFC08A;
+
+  --focus-ring-color: #6CB4FF;
+
+  --shadow-1: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.6), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+
+/* ---------- Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0.01ms;
+    --dur: 0.01ms;
+    --dur-slow: 0.01ms;
+  }
+}

@@ -1,0 +1,270 @@
+/* =========================================================================
+   باصنا للمدارس — Base: reset, RTL-first defaults, typography, utilities
+   Requires tokens.css. Use logical properties only (inline/block).
+   Expected root: <html lang="ar" dir="rtl">
+   ========================================================================= */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  background: var(--color-bg);
+  scroll-padding-block-start: calc(var(--topbar-height) + var(--safe-top) + var(--space-4));
+}
+
+body {
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: var(--leading-normal);
+  font-weight: var(--weight-regular);
+  color: var(--color-text);
+  background: var(--color-bg);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Western digits stay readable inside Arabic text */
+  font-variant-numeric: lining-nums;
+  overflow-wrap: break-word;
+}
+
+img,
+picture,
+video,
+canvas,
+svg {
+  display: block;
+  max-inline-size: 100%;
+}
+
+input,
+button,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+button:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+a {
+  color: var(--color-link);
+  text-decoration: none;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+ul[role="list"],
+ol[role="list"],
+.list,
+.timeline {
+  list-style: none;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-snug);
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+hr {
+  border: 0;
+  block-size: var(--hairline);
+  background: var(--color-border);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+::selection {
+  background: var(--color-primary-soft);
+  color: var(--color-text);
+}
+
+/* ---------- Focus: visible only for keyboard users ---------- */
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+/* ---------- Icons (inline SVG sprite: assets/icons.svg) ----------
+   <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bus"></use></svg> */
+.icon {
+  inline-size: var(--icon-size);
+  block-size: var(--icon-size);
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: middle;
+}
+
+.icon--sm { --icon-size: 18px; }
+.icon--md { --icon-size: 20px; }
+.icon--lg { --icon-size: 28px; }
+.icon--xl { --icon-size: 40px; }
+
+/* Directional icons drawn for RTL. Mirror them on LTR pages. */
+[dir="ltr"] .icon--dir { transform: scaleX(-1); }
+/* Icons drawn LTR (e.g. logout arrow) that must mirror in RTL. */
+[dir="rtl"] .icon--mirror { transform: scaleX(-1); }
+
+/* ---------- Typography helpers ---------- */
+.text-large-title { font-size: var(--text-large-title); line-height: var(--leading-tight); font-weight: var(--weight-bold); }
+.text-title-1 { font-size: var(--text-title-1); line-height: var(--leading-tight); font-weight: var(--weight-bold); }
+.text-title-2 { font-size: var(--text-title-2); line-height: var(--leading-snug); font-weight: var(--weight-bold); }
+.text-title-3 { font-size: var(--text-title-3); line-height: var(--leading-snug); font-weight: var(--weight-semibold); }
+.text-headline { font-size: var(--text-headline); line-height: var(--leading-snug); font-weight: var(--weight-semibold); }
+.text-body { font-size: var(--text-body); line-height: var(--leading-normal); }
+.text-callout { font-size: var(--text-callout); line-height: var(--leading-normal); }
+.text-subhead { font-size: var(--text-subhead); line-height: var(--leading-normal); }
+.text-footnote { font-size: var(--text-footnote); line-height: 1.5; }
+.text-caption { font-size: var(--text-caption); line-height: 1.45; }
+
+.text-secondary { color: var(--color-text-secondary); }
+.text-tertiary { color: var(--color-text-tertiary); }
+.text-danger { color: var(--color-danger); }
+.text-primary { color: var(--color-primary-text); }
+.text-center { text-align: center; }
+.text-start { text-align: start; }
+.text-end { text-align: end; }
+.weight-semibold { font-weight: var(--weight-semibold); }
+.weight-bold { font-weight: var(--weight-bold); }
+
+/* Numbers: times, counts, amounts. Equal-width digits so values don't jump. */
+.num {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* Phone numbers, codes, plates: always left-to-right, isolated from Arabic text. */
+.ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* ---------- Layout utilities ---------- */
+.visually-hidden {
+  position: absolute !important;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Page content wrapper (phone screens). Add .page--wide for the dashboard. */
+.page {
+  inline-size: 100%;
+  max-inline-size: var(--content-max);
+  margin-inline: auto;
+  padding-inline: calc(var(--gutter) + var(--safe-left)) calc(var(--gutter) + var(--safe-right));
+  padding-block: var(--space-4) var(--space-8);
+}
+
+.page--wide { max-inline-size: var(--content-max-wide); }
+
+/* Leave room for the fixed parent tab bar */
+.has-tabbar .page {
+  padding-block-end: calc(var(--tabbar-height) + var(--safe-bottom) + var(--space-6));
+}
+
+@media (min-width: 768px) {
+  :root { --gutter: 24px; }
+}
+
+.stack { display: flex; flex-direction: column; gap: var(--stack-gap, var(--space-4)); }
+.stack--xs { --stack-gap: var(--space-1); }
+.stack--sm { --stack-gap: var(--space-2); }
+.stack--md { --stack-gap: var(--space-3); }
+.stack--lg { --stack-gap: var(--space-6); }
+.stack--xl { --stack-gap: var(--space-7); }
+
+.cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cluster-gap, var(--space-2)); }
+.cluster--between { justify-content: space-between; }
+.row { display: flex; align-items: center; gap: var(--space-3); }
+.row--between { justify-content: space-between; }
+.grow { flex: 1 1 auto; min-inline-size: 0; }
+
+.grid { display: grid; gap: var(--grid-gap, var(--space-3)); }
+.grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid--auto { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Section heading above cards (not grouped lists) */
+.section-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-title-3);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-snug);
+  margin-block: var(--space-6) var(--space-3);
+}
+
+.section-title > a,
+.section-title > button {
+  font-size: var(--text-subhead);
+  font-weight: var(--weight-regular);
+  color: var(--color-link);
+  min-block-size: var(--tap-min);
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ---------- Motion safety ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16 0 284 100" width="284" height="100" role="img" aria-labelledby="busna-lockup-title">
+  <title id="busna-lockup-title">باصنا للمدارس</title>
+  <!-- PLACEHOLDER lockup: «ب» mark (right) + «للمدارس» (left), RTL reading order.
+       Swap 1:1 with the official file later (keep the file name logo-lockup.svg). -->
+  <style>
+    .wordmark { fill: #1D1D1F; font-family: -apple-system, BlinkMacSystemFont, "SF Arabic", "IBM Plex Sans Arabic", "Segoe UI", "Noto Sans Arabic", Tahoma, system-ui, sans-serif; font-weight: 700; }
+    @media (prefers-color-scheme: dark) { .wordmark { fill: #F5F5F7; } }
+  </style>
+  <defs>
+    <mask id="busna-lockup-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect x="0" y="0" width="512" height="512" fill="#fff"/>
+      <rect x="190" y="170" width="132" height="50" rx="12" fill="#000"/>
+      <circle cx="202" cy="250" r="9" fill="#000"/>
+      <circle cx="310" cy="250" r="9" fill="#000"/>
+      <rect x="232" y="242" width="48" height="16" rx="8" fill="#000"/>
+    </mask>
+  </defs>
+  <!-- mark: same geometry as logo.svg, scaled into the right 100x100 -->
+  <g transform="translate(200 0) scale(0.2315) translate(-40 -84)">
+    <g fill="#0071E3">
+      <rect x="168" y="146" width="176" height="132" rx="28" mask="url(#busna-lockup-cut)"/>
+      <rect x="186" y="270" width="34" height="28" rx="10"/>
+      <rect x="292" y="270" width="34" height="28" rx="10"/>
+      <circle cx="256" cy="424" r="30"/>
+    </g>
+    <path d="M428 188 V258 C428 306 396 336 348 336 H164 C114 336 84 304 84 250"
+          fill="none" stroke="#0071E3" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text class="wordmark" x="192" y="66" font-size="44" text-anchor="end">للمدارس</text>
+</svg>

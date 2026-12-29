@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title>معرض التصميم — باصنا للمدارس</title>
+  <link rel="icon" href="assets/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/gallery.css">
+</head>
+<body>
+<main class="page stack--lg">
+
+  <div class="g-head">
+    <img src="assets/logo-lockup.svg" alt="باصنا للمدارس" class="logo">
+  </div>
+  <h1 class="text-title-1">معرض التصميم</h1>
+  <p class="text-secondary">كل مكونات الواجهة في مكان واحد، للمراجعة فقط.</p>
+
+  <div class="g-theme">
+    <div class="segmented" role="radiogroup" aria-label="المظهر">
+      <label class="segmented__item"><input type="radio" name="theme" value="auto" checked><span>تلقائي</span></label>
+      <label class="segmented__item"><input type="radio" name="theme" value="light"><span>فاتح</span></label>
+      <label class="segmented__item"><input type="radio" name="theme" value="dark"><span>داكن</span></label>
+    </div>
+  </div>
+
+  <!-- ================= Colors ================= -->
+  <section class="g-section">
+    <h2>الألوان</h2>
+    <p class="g-desc">أزرق وأبيض. بدون تدرجات وبدون أخضر.</p>
+    <div class="g-swatches">
+      <div class="g-swatch"><i style="background:var(--color-bg)"></i><span>الخلفية<code>--color-bg</code></span></div>
+      <div class="g-swatch"><i style="background:var(--color-card)"></i><span>البطاقة<code>--color-card</code></span></div>
+      <div class="g-swatch"><i style="background:var(--color-text)"></i><span>النص<code>--color-text</code></span></div>
+      <div class="g-swatch"><i style="background:var(--color-text-secondary)"></i><span>نص ثانوي<code>--color-text-secondary</code></span></div>
+      <div class="g-swatch"><i style="background:var(--color-primary)"></i><span>الأساسي<code>--color-primary</code></span></div>
+      <div class="g-swatch"><i style="background:var(--color-primary-soft)"></i><span>أزرق فاتح<code>--color-primary-soft</code></span></div>
+      <div class="g-swatch"><i style="background:var(--color-link)"></i><span>الرابط<code>--color-link</code></span></div>
+      <div class="g-swatch"><i style="background:var(--color-danger)"></i><span>الخطر<code>--color-danger</code></span></div>
+      <div class="g-swatch"><i style="background:var(--color-warning-soft)"></i><span>تنبيه<code>--color-warning-soft</code></span></div>
+    </div>
+  </section>
+
+  <!-- ================= Type ================= -->
+  <section class="g-section">
+    <h2>الخطوط</h2>
+    <p class="g-desc">خط النظام. أحجام أكبر وسطور مريحة للعربي.</p>
+    <div class="card stack stack--sm">
+      <p class="text-large-title">أطفالي</p>
+      <p class="text-title-1">رحلة الصباح</p>
+      <p class="text-title-2">الباص في الطريق</p>
+      <p class="text-title-3">سارة العتيبي</p>
+      <p class="text-headline">موعد الوصول المتوقع</p>
+      <p class="text-body">الباص على بعد ٣ دقائق من البيت. جهّز سارة عند الباب.</p>
+      <p class="text-subhead text-secondary">مدارس الأندلس الأهلية — الصف الثالث</p>
+      <p class="text-footnote text-secondary">آخر تحديث قبل دقيقة</p>
+      <p class="text-caption text-secondary">أصغر حجم مسموح: ١٢ بكسل</p>
+      <p class="text-headline num">6:45 ص · 12 طالب · 1,250 ر.س</p>
+    </div>
+  </section>
+
+  <!-- ================= Top bar ================= -->
+  <section class="g-section">
+    <h2>الشريط العلوي</h2>
+    <p class="g-desc">شفاف مع تمويه. عنوان كبير في الصفحات الرئيسية، ومختصر في الصفحات الداخلية.</p>
+
+    <p class="g-label">كبير (topbar--large)</p>
+    <div class="g-frame">
+      <header class="topbar topbar--large">
+        <div class="topbar__row">
+          <div class="topbar__lead"></div>
+          <h1 class="topbar__title">أطفالي</h1>
+          <div class="topbar__trail">
+            <button class="topbar__btn" aria-label="الإشعارات"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bell"></use></svg></button>
+            <button class="topbar__btn" aria-label="إضافة طفل"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-plus"></use></svg></button>
+          </div>
+        </div>
+        <div class="topbar__large">
+          <h1 class="topbar__large-title">أطفالي</h1>
+          <p class="topbar__subtitle">الأحد ١٢ جمادى الآخرة</p>
+        </div>
+      </header>
+      <div style="padding:16px"><div class="skeleton skeleton--block"></div></div>
+    </div>
+
+    <p class="g-label">مختصر (topbar--compact) مع زر رجوع</p>
+    <div class="g-frame">
+      <header class="topbar topbar--compact">
+        <div class="topbar__row">
+          <div class="topbar__lead">
+            <a class="topbar__btn topbar__btn--back" href="#"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chevron-back"></use></svg><span>رجوع</span></a>
+          </div>
+          <h1 class="topbar__title">سجل الركوب</h1>
+          <div class="topbar__trail">
+            <button class="topbar__btn" aria-label="المزيد"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-more"></use></svg></button>
+          </div>
+        </div>
+      </header>
+      <div style="padding:16px"><div class="skeleton skeleton--block"></div></div>
+    </div>
+  </section>
+
+  <!-- ================= Tab bar ================= -->
+  <section class="g-section">
+    <h2>شريط التبويب (ولي الأمر)</h2>
+    <p class="g-desc">ثابت أسفل الشاشة. ٤ أو ٥ تبويبات كحد أقصى.</p>
+    <div class="g-frame">
+      <div style="block-size:40px"></div>
+      <nav class="tabbar" aria-label="التنقل الرئيسي">
+        <a class="tabbar__item" href="#" aria-current="page"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-home"></use></svg><span>الرئيسية</span></a>
+        <a class="tabbar__item" href="#"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-pin"></use></svg><span>الباص</span></a>
+        <a class="tabbar__item" href="#"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chat"></use></svg><span>الرسائل</span><span class="tabbar__badge">2</span></a>
+        <a class="tabbar__item" href="#"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-card"></use></svg><span>المدفوعات</span></a>
+        <a class="tabbar__item" href="#"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-user"></use></svg><span>حسابي</span></a>
+      </nav>
+    </div>
+  </section>
+
+  <!-- ================= Top tabs ================= -->
+  <section class="g-section">
+    <h2>تبويبات علوية (لوحة صاحب الشركة)</h2>
+    <p class="g-desc">التبويبات فوق، بدون قائمة جانبية. تتمرر أفقياً في الجوال.</p>
+    <div class="g-frame">
+      <header class="topbar topbar--compact">
+        <div class="topbar__row">
+          <div class="topbar__lead"><img src="assets/logo.svg" alt="" style="block-size:32px"></div>
+          <h1 class="topbar__title">شركة النخبة للنقل</h1>
+          <div class="topbar__trail"><button class="topbar__btn" aria-label="الإشعارات"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bell"></use></svg></button></div>
+        </div>
+      </header>
+      <nav class="toptabs" aria-label="أقسام اللوحة">
+        <div class="toptabs__list" role="tablist">
+          <a class="toptabs__item" role="tab" aria-selected="true" href="#">الرئيسية</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">الرحلات <span class="toptabs__count">8</span></a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">الطلاب</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">المسارات</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">الباصات</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">الطاقم</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">المدفوعات</a>
+        </div>
+      </nav>
+      <div style="padding:16px"><div class="skeleton skeleton--block"></div></div>
+    </div>
+  </section>
+
+  <!-- ================= Buttons ================= -->
+  <section class="g-section">
+    <h2>الأزرار</h2>
+    <p class="g-desc">ارتفاع ٥٠ بكسل، زوايا ١٤. زر أساسي واحد فقط في كل شاشة.</p>
+    <div class="btn-stack">
+      <button class="btn btn--primary btn--block">بدء الرحلة</button>
+      <button class="btn btn--secondary btn--block"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg><span>اتصال بالسائق</span></button>
+      <button class="btn btn--plain btn--block">عرض السجل كامل</button>
+      <button class="btn btn--danger btn--block">إنهاء الرحلة</button>
+      <button class="btn btn--danger-soft btn--block">تبليغ عن غياب</button>
+      <button class="btn btn--block">إلغاء</button>
+      <button class="btn btn--primary btn--block" aria-busy="true">جاري الحفظ</button>
+      <button class="btn btn--primary btn--block" disabled>متابعة</button>
+    </div>
+    <p class="g-label">صغير وأيقونة</p>
+    <div class="cluster">
+      <button class="btn btn--secondary btn--sm"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-plus"></use></svg><span>إضافة</span></button>
+      <button class="btn btn--plain btn--sm">تعديل</button>
+      <button class="btn btn--secondary btn--icon" aria-label="اتصال"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg></button>
+      <button class="btn btn--secondary btn--icon" aria-label="رسالة"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chat"></use></svg></button>
+      <button class="btn btn--primary btn--icon" aria-label="إضافة"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-plus"></use></svg></button>
+    </div>
+    <p class="g-label">صف أزرار</p>
+    <div class="btn-row">
+      <button class="btn btn--secondary">لاحقاً</button>
+      <button class="btn btn--primary">تأكيد</button>
+    </div>
+  </section>
+
+  <!-- ================= Emergency ================= -->
+  <section class="g-section">
+    <h2>زر الطوارئ (السائق)</h2>
+    <p class="g-desc">كبير وأحمر. يحتاج ضغط مطوّل للتأكيد حتى ما ينضغط بالغلط.</p>
+    <button class="emergency"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg><span>طوارئ</span></button>
+    <p class="emergency__hint">اضغط مطولاً ٣ ثواني</p>
+    <div style="margin-block-start:24px">
+      <button class="emergency emergency--round"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg><span>طوارئ</span></button>
+    </div>
+  </section>
+
+  <!-- ================= Forms ================= -->
+  <section class="g-section">
+    <h2>الحقول</h2>
+    <p class="g-desc">عنوان فوق الحقل، تلميح تحته، والخطأ يظهر مكان التلميح.</p>
+    <div class="card stack">
+      <div class="field">
+        <label class="field__label" for="g-name">اسم الطفل</label>
+        <input class="input" id="g-name" placeholder="مثال: سارة" aria-describedby="g-name-hint">
+        <p class="field__hint" id="g-name-hint">الاسم الأول يكفي.</p>
+      </div>
+      <div class="field">
+        <label class="field__label" for="g-phone">رقم الجوال</label>
+        <div class="input-group">
+          <span class="input-group__addon">+966</span>
+          <input class="input" id="g-phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="5X XXX XXXX" aria-describedby="g-phone-hint">
+        </div>
+        <p class="field__hint" id="g-phone-hint">نرسل لك رمز تحقق برسالة.</p>
+      </div>
+      <div class="field field--error">
+        <label class="field__label" for="g-phone2">رقم الجوال</label>
+        <input class="input input--ltr" id="g-phone2" type="tel" value="05123" aria-invalid="true" aria-describedby="g-phone2-err">
+        <p class="field__hint">مثال: 0512345678</p>
+        <p class="field__error" id="g-phone2-err"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg><span>الرقم ناقص. اكتب ١٠ أرقام تبدأ بـ 05.</span></p>
+      </div>
+      <div class="field">
+        <label class="field__label" for="g-school">المدرسة</label>
+        <select class="select" id="g-school">
+          <option>مدارس الأندلس الأهلية</option>
+          <option>ابتدائية الرواد</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="g-note">ملاحظة للسائق <span class="field__optional">(اختياري)</span></label>
+        <textarea class="textarea" id="g-note" placeholder="مثال: البيت الثاني بعد المسجد"></textarea>
+      </div>
+      <div class="field">
+        <label class="field__label" for="g-dis">الشركة</label>
+        <input class="input" id="g-dis" value="شركة النخبة للنقل" disabled>
+      </div>
+      <label class="check"><input type="checkbox" checked><span>أوافق على حفظ بيانات طفلي لاستخدامها في النقل فقط.</span></label>
+    </div>
+  </section>
+
+  <!-- ================= OTP ================= -->
+  <section class="g-section">
+    <h2>رمز التحقق</h2>
+    <div class="card stack text-center">
+      <p class="text-secondary text-subhead">أرسلنا رمز من ٦ أرقام إلى <span class="ltr num">05X XXX 4821</span></p>
+      <div class="otp" role="group" aria-label="رمز التحقق">
+        <input class="otp__cell" inputmode="numeric" autocomplete="one-time-code" maxlength="1" value="4" aria-label="الرقم ١">
+        <input class="otp__cell" inputmode="numeric" maxlength="1" value="8" aria-label="الرقم ٢">
+        <input class="otp__cell" inputmode="numeric" maxlength="1" value="2" aria-label="الرقم ٣">
+        <input class="otp__cell" inputmode="numeric" maxlength="1" aria-label="الرقم ٤">
+        <input class="otp__cell" inputmode="numeric" maxlength="1" aria-label="الرقم ٥">
+        <input class="otp__cell" inputmode="numeric" maxlength="1" aria-label="الرقم ٦">
+      </div>
+      <button class="btn btn--plain">إعادة الإرسال بعد <span class="num">0:42</span></button>
+    </div>
+  </section>
+
+  <!-- ================= Segmented + switch ================= -->
+  <section class="g-section">
+    <h2>التبديل والمفاتيح</h2>
+    <div class="segmented" role="radiogroup" aria-label="الرحلة">
+      <label class="segmented__item"><input type="radio" name="trip" checked><span>الذهاب</span></label>
+      <label class="segmented__item"><input type="radio" name="trip"><span>العودة</span></label>
+    </div>
+    <div class="list-group" style="margin-block-start:16px">
+      <h3 class="list-group__header">الإشعارات</h3>
+      <ul class="list">
+        <li><label class="list-row"><span class="list-row__body"><span class="list-row__title">قرب وصول الباص</span></span><span class="switch"><input type="checkbox" role="switch" checked><span class="switch__track"></span></span></label></li>
+        <li><label class="list-row"><span class="list-row__body"><span class="list-row__title">ركوب ونزول الطفل</span></span><span class="switch"><input type="checkbox" role="switch" checked disabled><span class="switch__track"></span></span></label></li>
+        <li><label class="list-row"><span class="list-row__body"><span class="list-row__title">إعلانات الشركة</span></span><span class="switch"><input type="checkbox" role="switch"><span class="switch__track"></span></span></label></li>
+      </ul>
+      <p class="list-group__footer">إشعارات الركوب والنزول ما تنطفي، لأنها لسلامة طفلك.</p>
+    </div>
+  </section>
+
+  <!-- ================= Status ================= -->
+  <section class="g-section">
+    <h2>حالات الطفل والرحلة</h2>
+    <p class="g-desc">كل حالة لها أيقونة ونص، ما نعتمد على اللون وحده. بدون أخضر.</p>
+    <p class="g-label">حالة الطفل</p>
+    <div class="cluster">
+      <span class="status status--waiting"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg>بانتظار الباص</span>
+      <span class="status status--onboard"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bus"></use></svg>في الباص</span>
+      <span class="status status--arrived"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg>وصل</span>
+      <span class="status status--absent"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-minus"></use></svg>غائب</span>
+      <span class="status status--missed"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg>ما ركب</span>
+    </div>
+    <p class="g-label">حالة الرحلة</p>
+    <div class="cluster">
+      <span class="status status--scheduled"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-calendar"></use></svg>مجدولة</span>
+      <span class="status status--running"><span class="status__dot"></span>جارية الآن</span>
+      <span class="status status--done"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg>انتهت</span>
+      <span class="status status--delayed"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg>متأخرة</span>
+      <span class="status status--cancelled"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-x"></use></svg>ملغاة</span>
+    </div>
+    <p class="g-label">حالة الدفع</p>
+    <div class="cluster">
+      <span class="status status--paid"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg>مدفوع</span>
+      <span class="status status--due"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg>مستحق</span>
+      <span class="status status--overdue"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg>متأخر</span>
+    </div>
+    <p class="g-label">شارات وفلاتر</p>
+    <div class="cluster">
+      <span class="badge">3</span>
+      <span class="badge badge--primary">12</span>
+      <span class="badge badge--neutral">0</span>
+    </div>
+    <div class="chips" style="margin-block-start:12px">
+      <button class="chip" aria-pressed="true">الكل</button>
+      <button class="chip" aria-pressed="false">في الباص</button>
+      <button class="chip" aria-pressed="false">بانتظار الباص</button>
+      <button class="chip" aria-pressed="false">غائب</button>
+    </div>
+  </section>
+
+  <!-- ================= Avatars ================= -->
+  <section class="g-section">
+    <h2>صور الأطفال (الأحرف الأولى)</h2>
+    <div class="cluster" style="--cluster-gap:12px">
+      <span class="avatar avatar--1 avatar--lg">س</span>
+      <span class="avatar avatar--2">م</span>
+      <span class="avatar avatar--3">ر</span>
+      <span class="avatar avatar--4">ل</span>
+      <span class="avatar avatar--5">ع</span>
+      <span class="avatar avatar--sm avatar--1">ف</span>
+      <span class="avatar-stack"><span class="avatar avatar--sm avatar--2">ي</span><span class="avatar avatar--sm avatar--4">ن</span><span class="avatar avatar--sm avatar--5">خ</span></span>
+    </div>
+  </section>
+
+  <!-- ================= Child cards ================= -->
+  <section class="g-section">
+    <h2>بطاقة الطفل</h2>
+    <div class="stack">
+      <article class="card child-card">
+        <div class="child-card__head">
+          <span class="avatar avatar--1 avatar--lg">س</span>
+          <div class="child-card__info">
+            <h3 class="child-card__name">سارة العتيبي</h3>
+            <p class="child-card__school">مدارس الأندلس الأهلية</p>
+          </div>
+          <span class="status status--onboard"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bus"></use></svg>في الباص</span>
+        </div>
+        <div class="child-card__next">
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-school"></use></svg>
+          <span class="child-card__next-label">الوصول المتوقع للمدرسة</span>
+          <span class="child-card__next-time">6:58 ص</span>
+        </div>
+        <div class="child-card__actions">
+          <a class="btn btn--primary" href="#"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-pin"></use></svg><span>تتبع الباص</span></a>
+          <button class="btn btn--secondary btn--icon btn--lg-icon" aria-label="اتصال بالمرافقة"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg></button>
+        </div>
+      </article>
+
+      <article class="card child-card">
+        <div class="child-card__head">
+          <span class="avatar avatar--2 avatar--lg">م</span>
+          <div class="child-card__info">
+            <h3 class="child-card__name">محمد العتيبي</h3>
+            <p class="child-card__school">ابتدائية الرواد</p>
+          </div>
+          <span class="status status--waiting"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg>بانتظار الباص</span>
+        </div>
+        <div class="child-card__next">
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-home"></use></svg>
+          <span class="child-card__next-label">الباص يوصل البيت تقريباً</span>
+          <span class="child-card__next-time">6:40 ص</span>
+        </div>
+        <div class="child-card__actions">
+          <button class="btn btn--secondary">تبليغ عن غياب</button>
+        </div>
+      </article>
+
+      <article class="card child-card child-card--alert">
+        <div class="child-card__head">
+          <span class="avatar avatar--3 avatar--lg">ر</span>
+          <div class="child-card__info">
+            <h3 class="child-card__name">ريم العتيبي</h3>
+            <p class="child-card__school">مدارس الأندلس الأهلية</p>
+          </div>
+          <span class="status status--missed"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg>ما ركبت</span>
+        </div>
+        <div class="banner banner--danger">
+          <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg>
+          <div class="banner__body"><p class="banner__text">الباص مرّ الساعة <span class="num">6:41 ص</span> وريم ما ركبت.</p></div>
+        </div>
+        <div class="child-card__actions">
+          <button class="btn btn--secondary"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg><span>اتصل بالشركة</span></button>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ================= Grouped list ================= -->
+  <section class="g-section">
+    <h2>القوائم</h2>
+    <p class="g-desc">قوائم مجمّعة بنمط iOS. السهم يشير لليسار.</p>
+    <div class="list-group">
+      <h3 class="list-group__header">الحساب</h3>
+      <ul class="list">
+        <li><a class="list-row" href="#"><span class="list-row__icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-child"></use></svg></span><span class="list-row__body"><span class="list-row__title">أطفالي</span></span><span class="list-row__value num">3</span><svg class="icon list-row__chevron" aria-hidden="true"><use href="assets/icons.svg#i-chevron-forward"></use></svg></a></li>
+        <li><a class="list-row" href="#"><span class="list-row__icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bell"></use></svg></span><span class="list-row__body"><span class="list-row__title">الإشعارات</span></span><svg class="icon list-row__chevron" aria-hidden="true"><use href="assets/icons.svg#i-chevron-forward"></use></svg></a></li>
+        <li><a class="list-row" href="#"><span class="list-row__icon list-row__icon--soft"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-user-check"></use></svg></span><span class="list-row__body"><span class="list-row__title">المستلمون المصرّح لهم</span><span class="list-row__subtitle">من يقدر يستلم أطفالك من الباص</span></span><svg class="icon list-row__chevron" aria-hidden="true"><use href="assets/icons.svg#i-chevron-forward"></use></svg></a></li>
+        <li><a class="list-row" href="#"><span class="list-row__icon list-row__icon--neutral"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-settings"></use></svg></span><span class="list-row__body"><span class="list-row__title">الإعدادات</span></span><svg class="icon list-row__chevron" aria-hidden="true"><use href="assets/icons.svg#i-chevron-forward"></use></svg></a></li>
+      </ul>
+    </div>
+    <div class="list-group">
+      <h3 class="list-group__header">طلاب رحلة الصباح</h3>
+      <ul class="list">
+        <li><div class="list-row list-row--tall"><span class="avatar avatar--1">س</span><span class="list-row__body"><span class="list-row__title">سارة العتيبي</span><span class="list-row__subtitle">حي الياسمين · المحطة ٢</span></span><span class="status status--onboard"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bus"></use></svg>في الباص</span></div></li>
+        <li><div class="list-row list-row--tall"><span class="avatar avatar--4">ل</span><span class="list-row__body"><span class="list-row__title">لين القحطاني</span><span class="list-row__subtitle">حي النرجس · المحطة ٣</span></span><span class="status status--waiting"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg>بانتظار</span></div></li>
+        <li><div class="list-row list-row--tall"><span class="avatar avatar--5">ع</span><span class="list-row__body"><span class="list-row__title">عبدالله الدوسري</span><span class="list-row__subtitle">حي الملقا · المحطة ٤</span></span><span class="status status--absent"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-minus"></use></svg>غائب</span></div></li>
+      </ul>
+    </div>
+    <div class="list-group">
+      <ul class="list">
+        <li><button class="list-row list-row--danger"><span class="list-row__body"><span class="list-row__title">تسجيل الخروج</span></span></button></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ================= Timeline ================= -->
+  <section class="g-section">
+    <h2>سجل الركوب والنزول</h2>
+    <div class="card">
+      <p class="timeline-day">اليوم</p>
+      <ol class="timeline">
+        <li class="timeline__item timeline__item--done">
+          <span class="timeline__dot"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bus"></use></svg></span>
+          <div class="timeline__content"><p class="timeline__title">ركبت الباص</p><p class="timeline__meta">من البيت · سجّلتها المرافقة نورة</p></div>
+          <time class="timeline__time">6:42 ص</time>
+        </li>
+        <li class="timeline__item timeline__item--done">
+          <span class="timeline__dot"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-school"></use></svg></span>
+          <div class="timeline__content"><p class="timeline__title">وصلت المدرسة</p><p class="timeline__meta">مدارس الأندلس الأهلية</p></div>
+          <time class="timeline__time">7:05 ص</time>
+        </li>
+        <li class="timeline__item timeline__item--current">
+          <span class="timeline__dot"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg></span>
+          <div class="timeline__content"><p class="timeline__title">رحلة العودة</p><p class="timeline__meta">تبدأ بعد نهاية الدوام</p></div>
+          <time class="timeline__time">12:30 م</time>
+        </li>
+        <li class="timeline__item timeline__item--muted">
+          <span class="timeline__dot"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-user-check"></use></svg></span>
+          <div class="timeline__content"><p class="timeline__title">التسليم في البيت</p></div>
+          <time class="timeline__time">—</time>
+        </li>
+      </ol>
+      <p class="timeline-day">أمس</p>
+      <ol class="timeline">
+        <li class="timeline__item timeline__item--done">
+          <span class="timeline__dot"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-user-check"></use></svg></span>
+          <div class="timeline__content"><p class="timeline__title">استلمها أبوها</p><p class="timeline__meta">المستلم: خالد العتيبي</p></div>
+          <time class="timeline__time">1:12 م</time>
+        </li>
+        <li class="timeline__item timeline__item--danger">
+          <span class="timeline__dot"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg></span>
+          <div class="timeline__content"><p class="timeline__title">ما ركبت الباص</p><p class="timeline__meta">رحلة الصباح · ما وصل تبليغ غياب</p></div>
+          <time class="timeline__time">6:41 ص</time>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ================= Banners ================= -->
+  <section class="g-section">
+    <h2>التنبيهات</h2>
+    <div class="stack stack--md">
+      <div class="banner banner--info" role="status">
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg>
+        <div class="banner__body"><p class="banner__title">الباص قريب</p><p class="banner__text">باقي حوالي ٣ دقائق ويوصل البيت.</p></div>
+      </div>
+      <div class="banner banner--warning" role="status">
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg>
+        <div class="banner__body"><p class="banner__title">الرحلة متأخرة</p><p class="banner__text">زحمة في طريق الملك فهد. التأخير حوالي ١٠ دقائق.</p></div>
+        <button class="banner__close" aria-label="إغلاق"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-x"></use></svg></button>
+      </div>
+      <div class="banner banner--danger" role="alert">
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg>
+        <div class="banner__body"><p class="banner__title">ريم ما ركبت الباص</p><p class="banner__text">إذا كانت غايبة اليوم بلّغ الشركة.</p>
+          <div class="banner__actions"><button class="btn btn--danger btn--sm">تبليغ عن غياب</button></div>
+        </div>
+      </div>
+      <div class="banner banner--critical" role="alert">
+        <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg>
+        <div class="banner__body"><p class="banner__title">ما تقدر تنهي الرحلة</p><p class="banner__text">طفلين لسا في الباص وما تم تسليمهم.</p>
+          <div class="banner__actions"><button class="btn btn--sm">عرض الأطفال</button><button class="btn btn--plain btn--sm">اتصل بالشركة</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= Toast ================= -->
+  <section class="g-section">
+    <h2>الرسائل السريعة</h2>
+    <div class="stack stack--md" style="align-items:center">
+      <div class="toast" role="status"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check-circle"></use></svg><span>تم تبليغ الغياب</span></div>
+      <div class="toast toast--danger" role="status"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-wifi-off"></use></svg><span>ما قدرنا نحفظ. حاول مرة ثانية.</span><button class="toast__action">إعادة</button></div>
+    </div>
+  </section>
+
+  <!-- ================= Offline ================= -->
+  <section class="g-section">
+    <h2>بدون اتصال</h2>
+    <div class="stack stack--md">
+      <div class="offline-bar offline-bar--static" role="status"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-wifi-off"></use></svg><span>أنت بدون إنترنت. بنرسل التغييرات أول ما يرجع الاتصال.</span></div>
+      <div class="cluster">
+        <span class="sync-pill sync-pill--offline"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-wifi-off"></use></svg>٣ بانتظار الإرسال</span>
+        <span class="sync-pill sync-pill--syncing"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-refresh"></use></svg>جاري المزامنة</span>
+        <span class="sync-pill"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg>تمت المزامنة</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= Empty + skeleton ================= -->
+  <section class="g-section">
+    <h2>حالة فارغة وتحميل</h2>
+    <div class="card">
+      <div class="empty">
+        <span class="empty__icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-child"></use></svg></span>
+        <p class="empty__title">ما أضفت أطفال بعد</p>
+        <p class="empty__text">أضف طفلك عشان تتابع الباص وتوصلك الإشعارات.</p>
+        <button class="btn btn--primary"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-plus"></use></svg><span>إضافة طفل</span></button>
+      </div>
+    </div>
+    <p class="g-label">تحميل</p>
+    <div class="card stack stack--md" aria-busy="true" aria-label="جاري التحميل">
+      <div class="row"><span class="skeleton skeleton--circle"></span><div class="grow"><span class="skeleton skeleton--title"></span><span class="skeleton skeleton--text skeleton--w-60"></span></div></div>
+      <span class="skeleton skeleton--block"></span>
+      <div class="row"><span class="spinner" role="progressbar" aria-label="جاري التحميل"></span><span class="text-secondary text-subhead">جاري التحميل</span></div>
+    </div>
+  </section>
+
+  <!-- ================= Dialogs ================= -->
+  <section class="g-section">
+    <h2>النوافذ</h2>
+    <p class="g-desc">في التطبيق تستخدم عنصر &lt;dialog&gt;. هنا معروضة ثابتة للمراجعة.</p>
+    <div class="g-frame" style="padding:24px 0;background:var(--color-overlay)">
+      <div class="dialog dialog--static">
+        <div class="dialog__body">
+          <span class="dialog__icon dialog__icon--danger"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg></span>
+          <p class="dialog__title">إرسال تنبيه طوارئ؟</p>
+          <p class="dialog__text">بنرسل موقع الباص للشركة فوراً ونتصل بك.</p>
+        </div>
+        <div class="dialog__actions">
+          <button class="btn btn--danger btn--block">إرسال التنبيه</button>
+          <button class="btn btn--plain btn--block">إلغاء</button>
+        </div>
+      </div>
+    </div>
+    <p class="g-label">نافذة من الأسفل</p>
+    <div class="g-frame" style="padding-block-start:80px;background:var(--color-overlay)">
+      <div class="sheet-dialog sheet-dialog--static">
+        <span class="sheet__grabber" aria-hidden="true"></span>
+        <div class="sheet__header"><h2 class="sheet__title">تبليغ عن غياب</h2><button class="btn btn--plain btn--sm">إلغاء</button></div>
+        <div class="sheet__body stack">
+          <div class="segmented" role="radiogroup" aria-label="الرحلة">
+            <label class="segmented__item"><input type="radio" name="abs" checked><span>اليوم كامل</span></label>
+            <label class="segmented__item"><input type="radio" name="abs"><span>الذهاب</span></label>
+            <label class="segmented__item"><input type="radio" name="abs"><span>العودة</span></label>
+          </div>
+          <button class="btn btn--primary btn--block">تأكيد الغياب</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= Map ================= -->
+  <section class="g-section">
+    <h2>شاشة الخريطة</h2>
+    <p class="g-desc">الخريطة فوق، واللوحة من تحت بزوايا ٢٨ ومقبض سحب.</p>
+    <div class="g-frame">
+      <div class="map-screen g-map">
+        <div class="map-screen__map" aria-label="خريطة موقع الباص">
+          <svg viewBox="0 0 390 600" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" aria-hidden="true" style="max-inline-size:none">
+            <g fill="none" stroke="var(--color-map-road)" stroke-linecap="round">
+              <path d="M-20 120 L420 80" stroke-width="18"/>
+              <path d="M60 -20 L120 640" stroke-width="14"/>
+              <path d="M-20 360 C120 330 250 380 420 330" stroke-width="22"/>
+              <path d="M300 -20 L260 640" stroke-width="12"/>
+              <path d="M-20 230 L420 250" stroke-width="8"/>
+              <path d="M180 -20 L200 640" stroke-width="8"/>
+            </g>
+            <path d="M95 238 L 265 246 L 275 160 L 300 95" fill="none" stroke="var(--color-primary)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div style="position:absolute;top:180px;left:236px"><span class="map-marker"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bus"></use></svg></span></div>
+          <div style="position:absolute;top:75px;left:264px"><span class="map-marker map-marker--school"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-school"></use></svg></span></div>
+          <div style="position:absolute;top:222px;left:59px"><span class="map-marker map-marker--home"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-home"></use></svg></span></div>
+        </div>
+        <div class="map-screen__controls">
+          <a class="map-fab" href="#" aria-label="رجوع"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chevron-back"></use></svg></a>
+          <button class="map-fab" aria-label="توسيط الخريطة على الباص"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-locate"></use></svg></button>
+        </div>
+        <section class="sheet" data-snap="half" aria-label="تفاصيل الرحلة">
+          <span class="sheet__grabber" aria-hidden="true"></span>
+          <div class="sheet__header">
+            <div class="row row--between">
+              <h2 class="sheet__title">الباص في الطريق</h2>
+              <span class="status status--running"><span class="status__dot"></span>جارية</span>
+            </div>
+            <p class="text-secondary text-subhead">يوصل المدرسة بعد <strong class="num" style="color:var(--color-text)">4 دقائق</strong></p>
+          </div>
+          <div class="sheet__body stack stack--md">
+            <div class="progress" role="progressbar" aria-valuenow="65" aria-valuemin="0" aria-valuemax="100" aria-label="تقدم الرحلة"><span class="progress__bar" style="--value:65%"></span></div>
+            <ul class="list" style="box-shadow:none;background:var(--color-bg)">
+              <li><div class="list-row"><span class="avatar avatar--sm avatar--2">ف</span><span class="list-row__body"><span class="list-row__title">فهد السبيعي</span><span class="list-row__subtitle">السائق · باص <span class="ltr num">أ ب ج 1234</span></span></span><button class="btn btn--secondary btn--icon" aria-label="اتصال بالسائق"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg></button></div></li>
+              <li><div class="list-row"><span class="avatar avatar--sm avatar--4">ن</span><span class="list-row__body"><span class="list-row__title">نورة الشهري</span><span class="list-row__subtitle">المرافقة</span></span><button class="btn btn--secondary btn--icon" aria-label="اتصال بالمرافقة"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg></button></div></li>
+            </ul>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= Dashboard ================= -->
+  <section class="g-section">
+    <h2>لوحة صاحب الشركة</h2>
+    <p class="g-desc">مربعات أرقام وجداول.</p>
+    <div class="stats">
+      <div class="stat"><div class="stat__head"><span class="stat__label">رحلات اليوم</span><span class="stat__icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bus"></use></svg></span></div><span class="stat__value">24</span><span class="stat__meta">٨ جارية الآن</span></div>
+      <div class="stat"><div class="stat__head"><span class="stat__label">طلاب في الباص</span><span class="stat__icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-child"></use></svg></span></div><span class="stat__value">186</span><span class="stat__meta">من ٣١٢ طالب</span></div>
+      <div class="stat"><div class="stat__head"><span class="stat__label">تنبيهات سلامة</span><span class="stat__icon stat__icon--danger"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg></span></div><span class="stat__value">1</span><span class="stat__meta stat__meta--down">تحتاج متابعة</span></div>
+      <div class="stat"><div class="stat__head"><span class="stat__label">مدفوعات الشهر</span><span class="stat__icon"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-card"></use></svg></span></div><span class="stat__value">48,300<span class="stat__unit">ر.س</span></span><span class="stat__meta stat__meta--up">٩٢٪ من المستحق</span></div>
+    </div>
+    <p class="g-label">جدول</p>
+    <div class="table-wrap">
+      <table class="table">
+        <caption>رحلات اليوم</caption>
+        <thead><tr><th scope="col">المسار</th><th scope="col">السائق</th><th scope="col">الحالة</th><th scope="col" class="num">الطلاب</th><th scope="col" class="num">البداية</th></tr></thead>
+        <tbody>
+          <tr><td class="table__primary">الياسمين ١</td><td><div class="table__cell-user"><span class="avatar avatar--sm avatar--2">ف</span>فهد السبيعي</div></td><td><span class="status status--running"><span class="status__dot"></span>جارية</span></td><td class="num">14/16</td><td class="num">6:30 ص</td></tr>
+          <tr><td class="table__primary">النرجس ٢</td><td><div class="table__cell-user"><span class="avatar avatar--sm avatar--5">م</span>ماجد الحربي</div></td><td><span class="status status--delayed"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg>متأخرة</span></td><td class="num">11/12</td><td class="num">6:35 ص</td></tr>
+          <tr><td class="table__primary">الملقا ١</td><td><div class="table__cell-user"><span class="avatar avatar--sm avatar--3">س</span>سعد المطيري</div></td><td><span class="status status--done"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg>انتهت</span></td><td class="num">18/18</td><td class="num">6:15 ص</td></tr>
+          <tr><td class="table__primary">العارض ٣</td><td><div class="table__cell-user"><span class="avatar avatar--sm avatar--1">ت</span>تركي الزهراني</div></td><td><span class="status status--scheduled"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-calendar"></use></svg>مجدولة</span></td><td class="num">0/15</td><td class="num">12:30 م</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ================= Icons ================= -->
+  <section class="g-section">
+    <h2>الأيقونات</h2>
+    <p class="g-desc">خط ١٫٧٥، مقاس ٢٤، تأخذ لون النص.</p>
+    <div class="g-icons"><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bus"></use></svg><figcaption>bus</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-child"></use></svg><figcaption>child</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-pin"></use></svg><figcaption>pin</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bell"></use></svg><figcaption>bell</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chat"></use></svg><figcaption>chat</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-card"></use></svg><figcaption>card</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-calendar"></use></svg><figcaption>calendar</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-settings"></use></svg><figcaption>settings</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg><figcaption>check</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check-circle"></use></svg><figcaption>check-circle</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-x"></use></svg><figcaption>x</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-minus"></use></svg><figcaption>minus</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-plus"></use></svg><figcaption>plus</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chevron-forward"></use></svg><figcaption>chevron-forward</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chevron-back"></use></svg><figcaption>chevron-back</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chevron-down"></use></svg><figcaption>chevron-down</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-phone"></use></svg><figcaption>phone</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg><figcaption>alert</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg><figcaption>info</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-home"></use></svg><figcaption>home</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-school"></use></svg><figcaption>school</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-qr"></use></svg><figcaption>qr</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-user"></use></svg><figcaption>user</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-users"></use></svg><figcaption>users</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-user-check"></use></svg><figcaption>user-check</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-logout"></use></svg><figcaption>logout</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg><figcaption>clock</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-wifi-off"></use></svg><figcaption>wifi-off</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-refresh"></use></svg><figcaption>refresh</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-shield"></use></svg><figcaption>shield</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-lock"></use></svg><figcaption>lock</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-medical"></use></svg><figcaption>medical</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-route"></use></svg><figcaption>route</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-locate"></use></svg><figcaption>locate</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-search"></use></svg><figcaption>search</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-more"></use></svg><figcaption>more</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-megaphone"></use></svg><figcaption>megaphone</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chart"></use></svg><figcaption>chart</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-play"></use></svg><figcaption>play</figcaption></figure><figure><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-stop"></use></svg><figcaption>stop</figcaption></figure></div>
+  </section>
+
+  <!-- ================= Logo ================= -->
+  <section class="g-section">
+    <h2>الشعار (مؤقت)</h2>
+    <p class="g-desc">يُستبدل بالملف الرسمي بنفس الاسم.</p>
+    <div class="card row" style="justify-content:space-around">
+      <img src="assets/logo.svg" alt="باصنا" class="logo logo--lg">
+      <img src="assets/app-icon.svg" alt="" style="inline-size:72px;border-radius:16px">
+    </div>
+    <div class="card" style="margin-block-start:12px"><img src="assets/logo-lockup.svg" alt="باصنا للمدارس" class="logo logo--lg" style="margin-inline:auto"></div>
+  </section>
+
+</main>
+<script>
+  // Gallery only: theme switch
+  (function () {
+    var root = document.documentElement;
+    document.querySelectorAll('input[name="theme"]').forEach(function (r) {
+      r.addEventListener('change', function () {
+        if (r.value === 'auto') root.removeAttribute('data-theme');
+        else root.setAttribute('data-theme', r.value);
+      });
+    });
+    var q = new URLSearchParams(location.search).get('theme');
+    if (q === 'light' || q === 'dark') {
+      root.setAttribute('data-theme', q);
+      var el = document.querySelector('input[name="theme"][value="' + q + '"]');
+      if (el) el.checked = true;
+    }
+  })();
+</script>
+</body>
+</html>
