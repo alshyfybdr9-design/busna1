@@ -1,0 +1,6 @@
+node_modules/
+.env
+.env.*
+web/config.js
+*.log
+.DS_Store
