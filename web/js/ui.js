@@ -114,6 +114,12 @@ export function errorText(err) {
     case 'invalid_time': return A.invalidTime;
     case 'trip_completed': return A.tripCompleted;
     case 'undo_expired': return t.attendant.trip.undoExpired;
+    case 'in_use': return A.inUse;
+    case 'plate_taken': return A.plateTaken;
+    case 'invalid_crew': return A.invalidCrew;
+    case 'trip_not_planned': return A.tripNotPlanned;
+    case 'invite_key_missing': return A.inviteKeyMissing;
+    case 'trip_canceled': return A.tripCanceled;
     default: return t.errors.generic;
   }
 }
@@ -184,6 +190,7 @@ export function render(...nodes) {
   clear(root).append(...nodes.filter(Boolean));
   window.scrollTo(0, 0);
   document.body.classList.toggle('has-tabbar', !!root.querySelector('.tabbar'));
+  document.body.classList.toggle('has-action-bar', !!root.querySelector('.action-bar'));
   updateOfflineBar();
   watchScroll();
   const focusTarget = root.querySelector('[data-autofocus]') || root.querySelector('h1');
@@ -259,9 +266,7 @@ export function segmented(name, label, options, value, onchange) {
   for (const o of options) {
     const input = h('input', { type: 'radio', name, value: o.value, checked: o.value === value, disabled: o.disabled });
     input.addEventListener('change', () => input.checked && onchange(o.value));
-    const span = h('span', {}, o.label);
-    if (o.disabled) span.style.opacity = '0.4'; // same look as disabled buttons (CSSOM, CSP-safe)
-    group.append(h('label', { class: 'segmented__item' }, input, span));
+    group.append(h('label', { class: 'segmented__item' }, input, h('span', {}, o.label))); // disabled look: design §26
   }
   return group;
 }

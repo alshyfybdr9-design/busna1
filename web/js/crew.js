@@ -148,7 +148,6 @@ async function submit(kind, tripId, payload = {}, meta = {}) {
 // ------------------------------------------------------------------- sync pill
 function syncPill({ compact = false } = {}) {
   const pill = h('button', { class: 'sync-pill', type: 'button', 'data-sync-pill': '', 'data-compact': compact || null });
-  pill.style.whiteSpace = 'nowrap';
   pill.addEventListener('click', () => {
     if (sync.failed && sync.pending) toast(C.syncFailed, { danger: true });
     else toast(unsynced(sync.pending), { iconName: sync.pending ? (navigator.onLine ? 'i-refresh' : 'i-wifi-off') : null });
@@ -175,6 +174,7 @@ function paintPill(pill) {
     name = 'i-refresh';
     text = fill(AC.syncWaiting, { n: sync.pending });
   }
+  if (pill.hasAttribute('data-compact')) cls += ' sync-pill--compact';
   pill.className = cls;
   pill.setAttribute('aria-label', fill(t.a11y.syncState, { state: text }));
   // compact (driver bar, next to the emergency button): the icon, plus the count while waiting
@@ -187,41 +187,21 @@ function paintPill(pill) {
 function paintPills() { document.querySelectorAll('[data-sync-pill]').forEach(paintPill); }
 
 // --------------------------------------------------------------- layout helpers
-/** A line of text led by a small icon, kept on one line with it. */
+/** A line of text led by a small icon that stays on the first line (design .icon-line). */
 function iconLine(cls, iconName, ...text) {
-  const p = h('p', { class: `${cls} row` }, icon(iconName, 'icon--sm'), h('span', {}, ...text));
-  p.style.gap = 'var(--space-2)';
-  p.style.alignItems = 'flex-start';
-  return p;
+  return h('p', { class: `icon-line ${cls}` }, icon(iconName, 'icon--sm'), h('span', {}, ...text));
 }
 
-/** Bigger crew targets (ux.md §6: 56 px, main action 64 px). Set through CSSOM (CSP-safe). */
+/** Bigger crew targets (ux.md §6): .btn--lg 56 px, main action .btn--xl 64 px. */
 function big(el, px = 64) {
-  el.style.minBlockSize = `${px}px`;
-  if (px >= 64) el.style.fontSize = 'var(--text-title-3)';
+  el.classList.add(px >= 64 ? 'btn--xl' : 'btn--lg');
   return el;
 }
 
-/** Main action fixed at the bottom of the screen (thumb zone). */
+/** Main action fixed at the bottom of the screen (thumb zone). render() sets body.has-action-bar,
+ *  which pads the page and lifts the toasts above the bar. */
 function bottomBar(...children) {
-  const inner = h('div', { class: 'btn-stack' }, ...children.filter(Boolean));
-  Object.assign(inner.style, { maxInlineSize: 'var(--content-max)', marginInline: 'auto' });
-  const bar = h('div', { 'data-crew-bar': '' }, inner);
-  Object.assign(bar.style, {
-    position: 'fixed', insetInline: '0', insetBlockEnd: '0', zIndex: 'var(--z-bar)',
-    padding: 'var(--space-3) calc(var(--gutter) + var(--safe-right)) calc(var(--space-3) + var(--safe-bottom)) calc(var(--gutter) + var(--safe-left))',
-    background: 'var(--color-bar-bg)', borderBlockStart: 'var(--hairline) solid var(--color-border)',
-    backdropFilter: 'saturate(180%) blur(20px)',
-  });
-  return bar;
-}
-
-/** Keeps toasts above the bottom bar while a crew screen shows one. */
-function liftToasts() {
-  const region = document.getElementById('toasts');
-  if (!region) return;
-  region.style.insetBlockEnd = 'calc(var(--safe-bottom) + 100px)';
-  onLeave(() => { region.style.insetBlockEnd = ''; });
+  return h('div', { class: 'action-bar', 'data-crew-bar': '' }, h('div', { class: 'action-bar__inner' }, ...children.filter(Boolean)));
 }
 
 function statusChip(cls, iconName, text) {
@@ -458,7 +438,6 @@ async function viewTrip(tripId) {
     return;
   }
   S = { tripId, roster, role: roster.my_role, filter: null, query: '', moving: false, blocked: null, geo: null };
-  liftToasts();
   // keep both phones in step (the attendant records, the driver sees it) without disturbing open sheets
   const poll = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 15_000);
   onLeave(() => clearInterval(poll));
@@ -521,8 +500,7 @@ function crewTopbar({ back = true } = {}) {
   if (sos) trail.push(emergencyButton());
   const bar = compactTopbar(tripTitle(), { back: back ? '#/crew' : null, trail });
   // the trail is wide here (sync + emergency): let the title take what is left, not a third
-  const row = bar.querySelector('.topbar__row');
-  if (row) row.style.gridTemplateColumns = 'auto minmax(0, 1fr) auto';
+  bar.querySelector('.topbar__row')?.classList.add('topbar__row--wide-trail');
   return bar;
 }
 
@@ -685,7 +663,6 @@ function paintDriver() {
     S.blocked = null;
   }
   const main = h('main', { class: 'page', 'data-crew': '', 'data-crew-main': '' });
-  main.style.paddingBlockEnd = '128px';
   const content = h('div', { class: 'stack' });
   main.append(content);
 
@@ -1074,7 +1051,6 @@ function paintBlocked(onboard) {
       h('p', { class: 'text-callout weight-semibold' }, C.end.blockedList),
       h('div', { class: 'stack' }, ...rows),
       ownerLine));
-  main.style.paddingBlockEnd = '128px';
   render(crewTopbar({ back: false }), main, bottomBar(call));
   applyMoving();
 }
@@ -1202,7 +1178,6 @@ function paintRoster() {
   const r = S.roster;
   if (!S.filter) S.filter = r.students.some((x) => x.status === 'expected') ? 'notyet' : 'onboard';
   const main = h('main', { class: 'page', 'data-crew': '', 'data-crew-main': '' });
-  main.style.paddingBlockEnd = '128px';
   const listWrap = h('div', {});
   const filterBar = segmented('roster-filter', t.common.students, FILTERS.map((f) => ({
     value: f.value, label: `${f.label()} ${r.students.filter(f.match).length}`,

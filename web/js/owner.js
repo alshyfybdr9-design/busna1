@@ -1,0 +1,1630 @@
+// Company owner dashboard (docs/ux.md §3.5 and §9). Top tabs, never a side menu; phone first,
+// desktop from 1024px (design.md "Additions for stage 3"). Every read and write is one
+// SECURITY DEFINER function (supabase/migrations/…0300_owner_dashboard.sql) that checks the
+// owner / staff role on the server; the UI only hides what the server would refuse anyway.
+// Text comes from copy.js; data is only ever inserted with textContent (R-90).
+import { t, fill, plural, stopsLeft, timeAgo, joinNames } from './copy.js';
+import {
+  h, clear, normalizeDigits, normalizeSaudiPhone, formatPhoneLocal, formatTime, formatDate, formatShortDate, riyadhToday,
+} from './util.js';
+import {
+  icon, ltr, fillNodes, toast, errorText, setBusy, render, errorCard, emptyState, listGroup, listRow, segmented, chips,
+  confirmDialog, sheetDialog, avatarTone, tripName, skeletonCard, setFieldError,
+} from './ui.js';
+import { ApiError } from './supabase.js';
+import { qrSvg, drawQr } from './qr.js';
+
+const O = t.owner;
+const A = t.added.owner;
+
+const TABS = ['overview', 'trips', 'students', 'routes', 'buses', 'staff', 'schools', 'calendar', 'announcements', 'reports', 'settings'];
+const POLL_MS = 15_000;
+
+let ctx = null;
+const S = {
+  company: null,      // company id
+  companyName: '',
+  role: null,         // 'owner' | 'staff'
+  setup: null,        // owner_setup() cache
+  pending: 0,         // students waiting for approval (badge)
+  timer: null,
+  token: 0,
+  reportKind: 'attendance',
+  tripsRange: 'today',
+  filters: { q: '', school: '', route: '', status: 'active' },
+};
+
+export function initOwner(c) { ctx = c; }
+
+export function leaveOwner() {
+  clearInterval(S.timer);
+  S.timer = null;
+  S.token++;
+}
+
+export function resetOwner() {
+  leaveOwner();
+  Object.assign(S, { company: null, companyName: '', role: null, setup: null, pending: 0 });
+}
+
+const isOwner = () => S.role === 'owner';
+
+async function api(name, args = {}) {
+  try {
+    return await ctx.backend.rpc(name, args);
+  } catch (ex) {
+    if (ex instanceof ApiError && ex.code === 'session_expired') ctx.expired();
+    throw ex;
+  }
+}
+
+async function loadSetup(force = false) {
+  if (!S.setup || force) {
+    S.setup = await api('owner_setup', { p_company: S.company });
+    S.role = S.setup.my_role;
+    S.companyName = S.setup.company.name;
+  }
+  return S.setup;
+}
+const invalidate = () => { S.setup = null; };
+
+// ------------------------------------------------------------------- router
+
+export async function routeOwner(path) {
+  if (path !== '/company' && !path.startsWith('/company/')) return false;
+  let session = ctx.session();
+  if (!session) {
+    try { session = await ctx.reloadSession(); } catch (ex) {
+      if (ex instanceof ApiError && ex.code === 'session_expired') { ctx.expired(); return true; }
+      render(h('main', { class: 'page' }, errorCard(ex, () => routeOwner(path))));
+      return true;
+    }
+  }
+  const mine = (session.memberships || []).filter((m) => ['owner', 'staff'].includes(m.role));
+  if (!mine.length) { location.hash = '#/home'; return true; }
+  const m = mine.find((x) => x.company_id === S.company) || mine.find((x) => x.role === 'owner') || mine[0];
+  if (S.company !== m.company_id) { resetOwner(); S.company = m.company_id; }
+  S.companyName = S.companyName || m.company_name || '';
+  S.role = S.role || m.role;
+
+  const parts = path.split('/').filter(Boolean);
+  const tab = parts[1] || 'overview';
+  const id = parts[2] ? decodeURIComponent(parts[2]) : null;
+  if (!TABS.includes(tab) || (tab === 'settings' && !isOwner())) { location.hash = '#/company'; return true; }
+
+  const token = ++S.token;
+  const main = shell(tab);
+  const live = () => token === S.token;
+  const run = async () => {
+    put(main, skeletonCard(), skeletonCard());
+    main.setAttribute('aria-busy', 'true');
+    try {
+      await VIEWS[tab](main, id, live);
+    } catch (ex) {
+      if (!live()) return;
+      put(main, errorCard(ex, run));
+    } finally {
+      main.removeAttribute('aria-busy');
+    }
+  };
+  await run();
+  return true;
+}
+
+// -------------------------------------------------------------------- shell
+
+function shell(active) {
+  const tabs = TABS.filter((k) => k !== 'settings' || isOwner()).map((k) => {
+    const a = h('a', { class: 'toptabs__item', role: 'tab', 'aria-selected': String(k === active), href: `#/company/${k === 'overview' ? '' : k}`.replace(/\/$/, '') },
+      O.tabs[k],
+      k === 'students' && S.pending ? h('span', { class: 'toptabs__count', 'aria-label': fill(A.pendingBadge, { n: S.pending }) }, String(S.pending)) : null);
+    return a;
+  });
+  const account = h('button', { class: 'topbar__btn', type: 'button', 'aria-label': A.account }, icon('i-user'));
+  account.addEventListener('click', accountSheet);
+  const title = h('h1', { class: 'topbar__title', id: 'dash-company' }, S.companyName || t.common.company);
+  const header = h('header', { class: 'topbar topbar--dash' },
+    h('div', { class: 'topbar__row' },
+      h('div', { class: 'topbar__lead' },
+        h('a', { class: 'topbar__brand', href: '#/company', 'aria-label': t.app.name },
+          h('img', { src: 'assets/logo.svg', alt: '' }), h('span', { class: 'topbar__brand-text' }, t.app.short))),
+      title,
+      h('div', { class: 'topbar__trail' }, account)),
+    h('nav', { class: 'toptabs', 'aria-label': A.tabsLabel }, h('div', { class: 'toptabs__list', role: 'tablist' }, ...tabs)));
+  const main = h('main', { class: 'page page--wide', 'data-owner': active });
+  render(header, main);
+  const sel = header.querySelector('[aria-selected="true"]');
+  sel?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  return main;
+}
+
+function setCompanyTitle() {
+  const el = document.getElementById('dash-company');
+  if (el && S.companyName) el.textContent = S.companyName;
+}
+
+function accountSheet() {
+  const s = ctx.session() || {};
+  const sh = sheetDialog(A.account, { closeLabel: t.common.close });
+  const signOut = h('button', { class: 'btn btn--danger-plain btn--block', type: 'button' }, icon('i-logout'), h('span', {}, t.parent.settings.signOut));
+  signOut.addEventListener('click', () => { sh.close(); ctx.signOut(); });
+  const multi = ctx.homesOf(s).length > 1;
+  sh.body.append(
+    h('dl', { class: 'kv' },
+      h('dt', {}, A.role), h('dd', {}, S.role === 'owner' ? t.common.roles.owner : A.roleStaff),
+      s.phone ? h('dt', {}, O.staff.phone) : null, s.phone ? h('dd', {}, ltr(formatPhoneLocal(s.phone))) : null),
+    h('div', { class: 'btn-stack' },
+      multi ? h('a', { class: 'btn btn--secondary btn--block', href: '#/switch-role' }, t.parent.settings.switchRole) : null,
+      signOut));
+  sh.open();
+}
+
+// ---------------------------------------------------------------- builders
+
+function pageHead(title, meta = null, actions = []) {
+  return h('div', { class: 'page-head' },
+    h('div', {}, h('h2', { class: 'page-head__title' }, title), meta ? h('p', { class: 'page-head__meta' }, meta) : null),
+    actions.filter(Boolean).length ? h('div', { class: 'cluster' }, ...actions.filter(Boolean)) : null);
+}
+
+function button(label, { kind = 'secondary', iconName = null, onclick = null, href = null, sm = true, block = false, aria = null } = {}) {
+  const cls = ['btn', `btn--${kind}`, sm && 'btn--sm', block && 'btn--block'].filter(Boolean).join(' ');
+  const el = h(href ? 'a' : 'button', { class: cls, type: href ? null : 'button', href, 'aria-label': aria },
+    iconName ? icon(iconName) : null, h('span', {}, label));
+  if (onclick) el.addEventListener('click', onclick);
+  return el;
+}
+
+function section(title, ...children) {
+  return h('section', { class: 'stack stack--sm' }, h('h3', { class: 'section-title' }, title), ...children);
+}
+
+/** Responsive table: cards below 768px (design §26). cols: [{ label, num }]; rows: [[cell…]]. */
+function table(caption, cols, rows) {
+  return h('div', { class: 'table-wrap table-wrap--responsive' },
+    h('table', { class: 'table table--responsive' },
+      h('caption', { class: 'visually-hidden' }, caption),
+      h('thead', {}, h('tr', {}, ...cols.map((c) => h('th', { scope: 'col', class: c.num ? 'num' : null },
+        c.hidden ? h('span', { class: 'visually-hidden' }, c.label) : c.label)))),
+      h('tbody', {}, ...rows.map((cells) => h('tr', {}, ...cells.map((cell, i) => {
+        const c = cols[i];
+        if (c.primary) return h('td', { class: 'table__primary' }, cell);
+        if (c.actions) return h('td', { class: 'table__actions' }, cell);
+        return h('td', { 'data-label': c.label, class: c.num ? 'num' : null }, cell ?? '—');
+      }))))));
+}
+
+function userCell(name, id) {
+  return h('div', { class: 'table__cell-user' },
+    h('span', { class: `avatar avatar--sm avatar--${avatarTone(id)}`, 'aria-hidden': 'true' }, (name || '؟').trim().charAt(0)), name);
+}
+
+let fieldSeq = 0;
+/** Labelled field. control: input/select/textarea element. Returns { el, control, setError }. */
+function field(label, control, { hint = null, optional = false, full = false } = {}) {
+  const id = control.id || `f${++fieldSeq}`;
+  control.id = id;
+  const err = h('p', { class: 'field__error', id: `${id}-err`, hidden: true });
+  const hintEl = hint ? h('p', { class: 'field__hint', id: `${id}-hint` }, hint) : null;
+  control.setAttribute('aria-describedby', [hintEl && `${id}-hint`, `${id}-err`].filter(Boolean).join(' '));
+  const el = h('div', { class: full ? 'field form-grid__full' : 'field' },
+    h('label', { class: 'field__label', for: id }, label, optional ? h('span', { class: 'field__optional' }, ` ${t.common.optional}`) : null),
+    control, hintEl, err);
+  return { el, control, setError: (text) => setFieldError(el, control, err, text) };
+}
+
+function input(value = '', attrs = {}) {
+  const el = h('input', { class: 'input', type: 'text', ...attrs });
+  el.value = value ?? '';
+  return el;
+}
+
+function select(options, value, attrs = {}) {
+  const el = h('select', { class: 'select', ...attrs },
+    ...options.map((o) => h('option', { value: o.value ?? '', selected: String(o.value ?? '') === String(value ?? '') }, o.label)));
+  return el;
+}
+
+function textarea(value = '', attrs = {}) {
+  const el = h('textarea', { class: 'textarea', rows: 3, ...attrs });
+  el.value = value ?? '';
+  return el;
+}
+
+/** Replace an element's children; null / false entries are skipped (Element.append would print "null"). */
+function put(el, ...nodes) {
+  clear(el).append(...nodes.flat().filter((x) => x != null && x !== false));
+  return el;
+}
+
+const clean = (v) => normalizeDigits(String(v ?? '')).trim().replace(/\s+/g, ' ');
+
+/** Runs fn with the button busy; shows the error as a toast. Returns fn's result or undefined. */
+async function act(btn, fn, { busyText = t.common.saving } = {}) {
+  if (btn) setBusy(btn, true, busyText);
+  try {
+    return await fn();
+  } catch (ex) {
+    toast(errorText(ex), { danger: true });
+    return undefined;
+  } finally {
+    if (btn && btn.isConnected) setBusy(btn, false);
+  }
+}
+
+/** Short form in a sheet. build(body) adds fields and returns an async submit() → truthy to close. */
+function formSheet(title, build, { submitLabel = t.common.save, danger = false } = {}) {
+  const sh = sheetDialog(title);
+  const form = h('form', { class: 'stack stack--md', novalidate: true });
+  const submit = build(form, sh);
+  const btn = h('button', { class: `btn ${danger ? 'btn--danger' : 'btn--primary'} btn--block`, type: 'submit' }, submitLabel);
+  form.append(btn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ok = await act(btn, submit);
+    if (ok) sh.close();
+  });
+  sh.body.append(form);
+  sh.open();
+  return sh;
+}
+
+function tripStatus(status) {
+  const map = {
+    planned: ['status--scheduled', 'i-calendar'],
+    in_progress: ['status--running', null],
+    blocked: ['status--missed', 'i-alert'],
+    completed: ['status--done', 'i-check'],
+    canceled: ['status--cancelled', 'i-x'],
+  };
+  const [cls, ic] = map[status] || map.planned;
+  return h('span', { class: `status ${cls}` }, ic ? icon(ic) : h('span', { class: 'status__dot' }), A.tripStatus[status] || status);
+}
+
+function childStatus(status) {
+  const map = {
+    expected: ['status--waiting', 'i-clock'],
+    boarded: ['status--onboard', 'i-bus'],
+    dropped: ['status--arrived', 'i-check'],
+    no_show: ['status--missed', 'i-alert'],
+    absent: ['status--absent', 'i-minus'],
+  };
+  const [cls, ic] = map[status] || map.expected;
+  return h('span', { class: `status ${cls}` }, icon(ic), A.childStatus[status] || status);
+}
+
+/** Chevron pointing up (the sprite has only «down»); CSSOM transform is CSP-safe. */
+function upIcon() {
+  const svg = icon('i-chevron-down');
+  svg.style.transform = 'rotate(180deg)';
+  return svg;
+}
+
+const dirShort = (d) => (d === 'to_home' ? t.common.tripReturnShort : d === 'to_school' ? t.common.tripMorningShort : t.common.tripBoth);
+const phoneLink = (phone, name) => (phone
+  ? h('a', { class: 'btn btn--secondary btn--sm', href: `tel:${phone}`, 'aria-label': fill(t.a11y.callPhone, { name }) }, icon('i-phone'), h('span', {}, ltr(formatPhoneLocal(phone))))
+  : null);
+
+function addDays(day, n) {
+  const d = new Date(`${day}T12:00:00+03:00`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return riyadhToday(d);
+}
+
+function startPolling(main, live, fn) {
+  clearInterval(S.timer);
+  S.timer = setInterval(async () => {
+    if (!live()) { clearInterval(S.timer); return; }
+    if (document.hidden || document.querySelector('dialog[open]')) return;
+    try { await fn(); } catch { /* keep the last data; the next tick retries */ }
+  }, POLL_MS);
+}
+
+// ================================================================ overview
+
+async function viewOverview(main, _id, live) {
+  const draw = async () => {
+    const o = await api('owner_overview', { p_company: S.company });
+    if (!live()) return;
+    S.role = o.my_role;
+    S.companyName = o.company.name;
+    S.pending = o.follow_up.pending_students;
+    setCompanyTitle();
+    put(main, ...overviewContent(o));
+  };
+  await draw();
+  startPolling(main, live, draw);
+}
+
+function overviewContent(o) {
+  const out = [pageHead(O.overview.title, formatDate(new Date()))];
+
+  // 1. alerts
+  const alerts = o.alerts;
+  out.push(section(O.overview.alerts,
+    alerts.length ? h('div', { class: 'stack stack--sm', 'aria-live': 'polite' }, ...alerts.map(alertCard))
+      : h('div', { class: 'card' }, h('p', { class: 'icon-line text-secondary' }, icon('i-check-circle'), h('span', {}, O.overview.alertsNone)))));
+
+  // 2. running trips
+  out.push(section(O.overview.runningNow,
+    o.running.length ? table(O.overview.runningNow,
+      [{ label: t.common.route, primary: true }, { label: A.cols.status }, { label: A.cols.onBoard }, { label: A.cols.progress },
+        { label: A.cols.lastPosition }, { label: A.cols.actions, actions: true, hidden: true }],
+      o.running.map((r) => [
+        h('div', { class: 'stack stack--xs' }, h('span', {}, fill(O.overview.runningRow, { bus: r.bus_label || '—', route: r.route_name })),
+          h('span', { class: 'text-footnote text-secondary' }, `${tripName(r.direction)} · ${r.driver_name || '—'}`)),
+        tripStatus(r.status),
+        fill(O.overview.runningProgress, { onBoard: r.on_board, stopsLeft: stopsLeft(r.stops_left) }),
+        progress(r.done, r.total),
+        r.last_position_at ? timeAgo((Date.now() - Date.parse(r.last_position_at)) / 60000) : A.noPosition,
+        button(O.trips.viewLive, { onclick: () => tripSheet(r.trip_id) }),
+      ]))
+      : h('div', { class: 'card' }, h('p', { class: 'text-secondary' }, O.overview.runningNone))));
+
+  // 3. today's numbers
+  const k = o.kpis;
+  const stat = (label, value, iconName, meta = null, tone = '') => h('div', { class: 'stat' },
+    h('div', { class: 'stat__head' }, h('span', { class: 'stat__label' }, label),
+      h('span', { class: `stat__icon${tone ? ` stat__icon--${tone}` : ''}` }, icon(iconName))),
+    h('span', { class: 'stat__value num' }, String(value)),
+    meta ? h('span', { class: 'stat__meta' }, meta) : null);
+  out.push(section(O.overview.todayNumbers,
+    h('div', { class: 'stats' },
+      stat(O.overview.kpiTrips, k.trips_today, 'i-bus', fill(A.kpiRunning, { n: k.running })),
+      stat(O.overview.kpiOnBoard, k.on_board_now, 'i-child'),
+      stat(O.overview.kpiAbsent, k.absent_today, 'i-calendar'),
+      stat(O.overview.kpiDidNotBoard, k.not_boarded, 'i-alert', null, k.not_boarded ? 'warning' : ''))));
+
+  // 4. follow-up
+  out.push(listGroup({
+    header: O.overview.followUp,
+    rows: [listRow({ href: '#/company/students', iconName: 'i-child', title: O.overview.joinRequests, value: String(o.follow_up.pending_students) })],
+  }));
+  return out;
+}
+
+function progress(done, total) {
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const bar = h('span', { class: 'progress__bar' });
+  bar.style.setProperty('--value', `${pct}%`);
+  const el = h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100,
+    'aria-label': fill(A.progressLabel, { done, total }) }, bar);
+  el.style.minInlineSize = '96px'; // has no width of its own inside a table cell (card layout on phones)
+  el.style.flex = '1 1 auto';
+  return el;
+}
+
+function alertCard(a) {
+  const time = formatTime(a.created_at);
+  const names = joinNames(a.students.filter((s) => a.kind !== 'child_left_onboard' || s.status === 'boarded' || !s.status)
+    .map((s) => s.full_name)) || joinNames(a.students.map((s) => s.full_name)) || '—';
+  const bus = a.bus_label || '—';
+  let title;
+  let body;
+  let critical = false;
+  switch (a.kind) {
+    case 'child_left_onboard':
+      title = fill(O.overview.alertLeftOnBoard, { name: names });
+      body = fill(O.overview.alertLeftOnBoardBody, { bus, route: a.route_name || '—', time });
+      critical = true;
+      break;
+    case 'emergency':
+      title = fill(O.overview.alertEmergency, { bus });
+      body = fill(O.overview.alertEmergencyBody, { driver: a.driver_name || '—', time }) + (a.note ? ` · ${a.note}` : '');
+      critical = true;
+      break;
+    case 'no_receiver':
+      title = fill(O.overview.alertNoReceiver, { name: names });
+      body = fill(O.overview.alertNoReceiverBody, { bus, time });
+      break;
+    case 'unknown_receiver':
+      title = fill(O.overview.alertUnknownReceiver, { name: names });
+      body = `${bus} · ${a.route_name || '—'} · ${fill(t.common.at, { time })}`;
+      break;
+    case 'missed_pickup':
+      title = fill(A.alertMissedPickup, { name: names });
+      body = `${bus} · ${a.route_name || '—'} · ${fill(t.common.at, { time })}`;
+      break;
+    default: // tracking_lost
+      title = fill(O.overview.alertNoLocation, { bus });
+      body = fill(O.overview.alertNoLocationBody, { ago: a.position_at ? timeAgo((Date.now() - Date.parse(a.position_at)) / 60000) : '—' });
+  }
+  const actions = [];
+  const blocked = a.kind === 'child_left_onboard' && a.trip_status === 'blocked';
+  if (blocked && isOwner()) actions.push(button(A.resolve.open, { kind: 'primary', onclick: () => resolveSheet(a) }));
+  if (a.driver_phone) {
+    actions.push(h('a', { class: 'btn btn--secondary btn--sm', href: `tel:${a.driver_phone}`,
+      'aria-label': fill(t.a11y.callPhone, { name: a.driver_name || t.common.driver }) }, icon('i-phone'), h('span', {}, O.overview.alertCallDriver)));
+  }
+  if (a.trip_id) actions.push(button(O.overview.alertOpenTrip, { kind: 'plain', onclick: () => tripSheet(a.trip_id) }));
+  if (!a.acknowledged_at) {
+    const ack = button(A.ack, { kind: 'plain' });
+    ack.addEventListener('click', () => act(ack, async () => {
+      await api('ack_alert', { p_alert: a.id });
+      toast(A.acked);
+      refresh();
+    }));
+    actions.push(ack);
+  }
+  if (['emergency', 'missed_pickup', 'tracking_lost'].includes(a.kind)) {
+    const close = button(A.closeAlert, { kind: 'plain' });
+    close.addEventListener('click', async () => {
+      if (!await confirmDialog({ title: A.closeAlertConfirm, text: A.closeAlertText, confirm: A.closeAlert })) return;
+      await act(close, async () => { await api('resolve_alert', { p_alert: a.id }); toast(A.alertClosed); refresh(); });
+    });
+    actions.push(close);
+  }
+  return h('div', { class: `banner ${critical ? 'banner--critical' : 'banner--danger'}`, role: critical ? 'alert' : null },
+    icon('i-alert'),
+    h('div', { class: 'banner__body' },
+      h('p', { class: 'banner__title' }, title),
+      h('p', { class: 'banner__text' }, body),
+      blocked && !isOwner() ? h('p', { class: 'banner__text' }, A.resolve.ownerOnly) : null,
+      a.acknowledged_at ? h('p', { class: 'banner__text' }, fill(A.ackedAt, { time: formatTime(a.acknowledged_at) })) : null,
+      h('div', { class: 'banner__actions cluster' }, ...actions)));
+}
+
+function refresh() {
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
+/** Owner decides what happened to each child still on a blocked trip (F-3). */
+function resolveSheet(alert) {
+  const onboard = alert.students.filter((s) => s.status === 'boarded');
+  const list = onboard.length ? onboard : alert.students;
+  const choices = new Map();
+  formSheet(A.resolve.title, (form) => {
+    form.append(h('p', { class: 'text-subhead text-secondary' }, fill(A.resolve.body, { route: alert.route_name || '—', bus: alert.bus_label || '—' })));
+    for (const s of list) {
+      const gid = `res-${s.student_id}`;
+      form.append(h('div', { class: 'stack stack--xs', role: 'radiogroup', 'aria-labelledby': `${gid}-t` },
+        h('p', { class: 'text-headline', id: `${gid}-t` }, fill(A.resolve.chooseFor, { name: s.full_name })),
+        ...['returned_to_school', 'returned_to_office', 'handed_to_guardian_at_office'].map((v) => {
+          const radio = h('input', { type: 'radio', name: gid, value: v });
+          radio.addEventListener('change', () => { if (radio.checked) choices.set(s.student_id, v); });
+          return h('label', { class: 'check' }, radio, h('span', {}, A.resolve[v]));
+        })));
+    }
+    const note = field(A.resolve.note, textarea('', { maxlength: 200 }), { hint: A.resolve.noteHint, optional: true });
+    form.append(note.el);
+    return async () => {
+      if (list.some((s) => !choices.get(s.student_id))) { toast(A.resolve.chooseAll, { danger: true }); return false; }
+      const text = clean(note.control.value);
+      if ([...choices.values()].includes('handed_to_guardian_at_office') && text.length < 2) {
+        note.setError(A.resolve.noteRequired);
+        return false;
+      }
+      if (!await confirmDialog({ title: A.resolve.confirmTitle, text: A.resolve.confirmText, confirm: A.resolve.confirm })) return false;
+      for (const s of list) {
+        await api('resolve_blocked_trip', { p_trip: alert.trip_id, p_student: s.student_id, p_resolution: choices.get(s.student_id), p_note: text || null });
+      }
+      toast(A.resolve.done);
+      refresh();
+      return true;
+    };
+  }, { submitLabel: A.resolve.submit });
+}
+
+/** Live view of one trip: crew, last position, children in stop order, open alerts. */
+async function tripSheet(tripId) {
+  const sh = sheetDialog(t.common.trip, { closeLabel: t.common.close });
+  sh.body.append(skeletonCard());
+  sh.open();
+  let tr;
+  try {
+    tr = await api('owner_trip', { p_trip: tripId });
+  } catch (ex) {
+    put(sh.body, errorCard(ex, () => { sh.close(); tripSheet(tripId); }));
+    return;
+  }
+  const title = sh.dlg.querySelector('.sheet__title');
+  if (title) title.textContent = `${tripName(tr.direction)} · ${tr.route_name}`;
+  const c = tr.counts;
+  put(sh.body, h('div', { class: 'stack stack--md' },
+    h('div', { class: 'cluster' }, tripStatus(tr.status), h('span', { class: 'text-subhead text-secondary' }, formatDate(tr.service_date))),
+    h('dl', { class: 'kv' },
+      h('dt', {}, O.trips.bus), h('dd', {}, tr.bus_label || '—'),
+      h('dt', {}, O.trips.driver), h('dd', {}, tr.driver_name || '—'),
+      h('dt', {}, O.trips.attendant), h('dd', {}, tr.attendant_name || O.trips.noAttendant),
+      h('dt', {}, O.trips.startTime), h('dd', {}, tr.scheduled_at ? formatTime(tr.scheduled_at) : '—'),
+      tr.started_at ? h('dt', {}, A.startedAt) : null, tr.started_at ? h('dd', {}, formatTime(tr.started_at)) : null,
+      h('dt', {}, A.cols.lastPosition),
+      h('dd', {}, tr.position ? timeAgo((Date.now() - Date.parse(tr.position.recorded_at)) / 60000) : A.noPosition),
+      h('dt', {}, A.cols.onBoard), h('dd', {}, `${c.boarded} / ${c.total - c.absent}`)),
+    tr.canceled_reason ? h('p', { class: 'text-subhead text-secondary' }, fill(A.trips.canceledReason, { reason: tr.canceled_reason })) : null,
+    tr.alerts.length ? h('div', { class: 'banner banner--danger' }, icon('i-alert'),
+      h('div', { class: 'banner__body' }, h('p', { class: 'banner__text' }, fill(A.trips.openAlerts, { n: tr.alerts.length })))) : null,
+    tr.students.length ? listGroup({
+      header: t.common.students,
+      rows: tr.students.map((s) => listRow({
+        title: s.full_name,
+        subtitle: [s.stop_name || t.added.crew.noStop, s.handed_to_name ? fill(t.added.crew.handedTo, { receiver: s.handed_to_name }) : null]
+          .filter(Boolean).join(' · '),
+        trailing: childStatus(s.status),
+      })),
+    }) : emptyState({ iconName: 'i-child', title: t.added.crew.emptyFilter })));
+}
+
+// =================================================================== trips
+
+async function viewTrips(main, _id, live) {
+  const today = riyadhToday();
+  const ranges = {
+    today: [today, today],
+    tomorrow: [addDays(today, 1), addDays(today, 1)],
+    week: [today, addDays(today, 6)],
+  };
+  const [from, to] = ranges[S.tripsRange] || ranges.today;
+  const [trips, setup] = await Promise.all([
+    api('owner_trips', { p_company: S.company, p_from: from, p_to: to }),
+    loadSetup(),
+  ]);
+  if (!live()) return;
+  setCompanyTitle();
+
+  const single = from === to;
+  const create = single ? button(fill(A.trips.createFor, { day: S.tripsRange === 'today' ? t.common.today : t.common.tomorrow }), {
+    iconName: 'i-plus', kind: trips.length ? 'secondary' : 'primary',
+  }) : null;
+  create?.addEventListener('click', () => act(create, async () => {
+    const n = await api('create_day_trips', { p_company: S.company, p_day: from });
+    toast(n ? fill(A.trips.created, { n }) : A.trips.createdNone);
+    refresh();
+  }, { busyText: t.common.saving }));
+
+  const rangeChips = chips(A.trips.rangeLabel, [
+    { value: 'today', label: t.common.today }, { value: 'tomorrow', label: t.common.tomorrow }, { value: 'week', label: A.trips.week },
+  ], S.tripsRange, (v) => { S.tripsRange = v; refresh(); });
+
+  const editable = (tr) => tr.status === 'planned' && tr.service_date >= today;
+  const rows = trips.map((tr) => {
+    const actions = [];
+    if (editable(tr)) {
+      actions.push(button(t.common.edit, { onclick: () => assignSheet(tr, setup) }));
+      actions.push(button(A.trips.cancel, { kind: 'danger-plain', onclick: () => cancelSheet(tr) }));
+    } else {
+      actions.push(button(['in_progress', 'blocked'].includes(tr.status) ? O.trips.viewLive : A.view, { onclick: () => tripSheet(tr.trip_id) }));
+    }
+    return [
+      h('div', { class: 'stack stack--xs' }, h('span', {}, tr.route_name),
+        h('span', { class: 'text-footnote text-secondary' }, single ? tripName(tr.direction) : `${formatShortDate(tr.service_date)} · ${tripName(tr.direction)}`)),
+      tr.scheduled_at ? formatTime(tr.scheduled_at) : '—',
+      tripStatus(tr.status),
+      tr.bus_label || '—',
+      tr.driver_name || '—',
+      tr.attendant_name || O.trips.noAttendant,
+      `${tr.counts.boarded + tr.counts.dropped} / ${tr.counts.total - tr.counts.absent}`,
+      h('div', { class: 'cluster' }, ...actions),
+    ];
+  });
+
+  put(main, 
+    pageHead(O.trips.title, single ? formatDate(from) : `${formatShortDate(from)} – ${formatShortDate(to)}`, [create]),
+    h('div', { class: 'filters' }, rangeChips, h('span', { class: 'filters__count' }, plural(trips.length, A.trips.count))),
+    trips.length ? table(O.trips.title, [
+      { label: t.common.route, primary: true }, { label: O.trips.startTime }, { label: A.cols.status }, { label: O.trips.bus },
+      { label: O.trips.driver }, { label: O.trips.attendant }, { label: A.cols.students }, { label: A.cols.actions, actions: true, hidden: true },
+    ], rows) : emptyState({ iconName: 'i-bus', title: O.trips.empty }));
+}
+
+function crewOptions(setup, role, { none = null } = {}) {
+  const opts = setup.staff.filter((m) => m.role === role && m.is_active).map((m) => ({ value: m.user_id, label: m.full_name }));
+  return none ? [{ value: '', label: none }, ...opts] : opts;
+}
+function busOptions(setup, none = A.none) {
+  return [{ value: '', label: none }, ...setup.buses.filter((b) => b.is_active).map((b) => ({ value: b.id, label: `${b.label || ''} ${b.plate_number}`.trim() }))];
+}
+
+function assignSheet(tr, setup) {
+  formSheet(fill(A.trips.assignTitle, { trip: tripName(tr.direction), route: tr.route_name }), (form) => {
+    const bus = field(O.trips.bus, select(busOptions(setup), tr.bus_id));
+    const drv = field(O.trips.driver, select(crewOptions(setup, 'driver', { none: A.choose }), tr.driver_user_id));
+    const att = field(O.trips.attendant, select(crewOptions(setup, 'attendant', { none: O.trips.noAttendant }), tr.attendant_user_id));
+    form.append(h('p', { class: 'text-subhead text-secondary' }, formatDate(tr.service_date)), bus.el, drv.el, att.el);
+    return async () => {
+      if (!drv.control.value) { drv.setError(t.errors.required); return false; }
+      await api('assign_trip', { p_trip: tr.trip_id, p_bus: bus.control.value || null, p_driver: drv.control.value, p_attendant: att.control.value || null });
+      toast(t.common.saved);
+      refresh();
+      return true;
+    };
+  });
+}
+
+function cancelSheet(tr) {
+  formSheet(A.trips.cancelTitle, (form) => {
+    form.append(h('p', { class: 'text-subhead' }, `${tripName(tr.direction)} · ${tr.route_name} · ${formatDate(tr.service_date)}`),
+      h('p', { class: 'text-subhead text-secondary' }, A.trips.cancelText));
+    const reason = field(A.trips.cancelReason, input('', { maxlength: 120 }), { optional: true, hint: A.trips.cancelReasonHint });
+    form.append(reason.el);
+    return async () => {
+      const r = await api('cancel_trip', { p_trip: tr.trip_id, p_reason: clean(reason.control.value) || null });
+      toast(fill(A.trips.canceled, { n: r.notified }));
+      refresh();
+      return true;
+    };
+  }, { submitLabel: A.trips.cancelConfirm, danger: true });
+}
+
+// ================================================================ students
+
+async function viewStudents(main, id, live) {
+  if (id) return viewStudent(main, id, live);
+  const [list, setup] = await Promise.all([api('owner_students', { p_company: S.company }), loadSetup()]);
+  if (!live()) return;
+  setCompanyTitle();
+  S.pending = list.filter((s) => s.status === 'pending').length;
+  const f = S.filters;
+
+  const search = h('input', { class: 'input input--sm search__input', type: 'search', placeholder: O.students.search, 'aria-label': O.students.search });
+  search.value = f.q;
+  const schoolSel = select([{ value: '', label: A.allSchools }, ...setup.schools.map((s) => ({ value: s.id, label: s.name }))], f.school,
+    { class: 'select select--sm', 'aria-label': O.students.school });
+  const routeSel = select([{ value: '', label: A.allRoutes }, { value: '-', label: A.noRoute }, ...setup.routes.map((r) => ({ value: r.id, label: r.name }))], f.route,
+    { class: 'select select--sm', 'aria-label': O.students.route });
+  const statusSel = select([{ value: 'active', label: A.statusActive }, { value: 'inactive', label: A.statusArchived }, { value: '', label: A.statusAll }], f.status,
+    { class: 'select select--sm', 'aria-label': A.cols.status });
+  const count = h('span', { class: 'filters__count', 'aria-live': 'polite' });
+  const body = h('div', {});
+
+  const filtered = () => {
+    const q = clean(search.value);
+    return list.filter((s) => s.status !== 'pending'
+      && (!f.status || s.status === f.status)
+      && (!f.school || s.school_id === f.school)
+      && (!f.route || (f.route === '-' ? !s.route_id : s.route_id === f.route))
+      && (!q || s.full_name.includes(q) || s.board_code === q));
+  };
+  const draw = () => {
+    f.q = search.value;
+    f.school = schoolSel.value;
+    f.route = routeSel.value;
+    f.status = statusSel.value;
+    const rows = filtered();
+    count.textContent = fill(A.countOf, { n: rows.length, total: list.filter((s) => s.status !== 'pending').length });
+    put(body, rows.length ? table(O.students.title, [
+      { label: O.students.name, primary: true }, { label: O.students.school }, { label: O.students.route }, { label: O.students.stop },
+      { label: A.linkCol }, { label: A.cardCode }, { label: A.cols.actions, actions: true, hidden: true },
+    ], rows.map((s) => [
+      h('a', { href: `#/company/students/${s.id}` }, userCell(s.full_name, s.id)),
+      s.school_name || '—',
+      s.route_name ? `${s.route_name}${s.direction && s.direction !== 'both' ? ` (${dirShort(s.direction)})` : ''}` : A.noRoute,
+      s.stop_name || '—',
+      h('span', { class: `status ${s.guardians ? 'status--done' : 'status--waiting'}` }, icon(s.guardians ? 'i-user-check' : 'i-clock'),
+        s.status === 'inactive' ? A.statusArchived : s.guardians ? O.students.linked : O.students.notLinked),
+      h('span', { class: 'ltr num' }, s.board_code || '—'),
+      button(A.open, { href: `#/company/students/${s.id}`, aria: fill(A.openFor, { name: s.full_name }) }),
+    ])) : emptyState({ iconName: 'i-child', title: list.length ? A.noMatch : O.students.empty }));
+  };
+  [schoolSel, routeSel, statusSel].forEach((el) => el.addEventListener('change', draw));
+  search.addEventListener('input', draw);
+
+  const pending = list.filter((s) => s.status === 'pending');
+  const print = button(A.printCards, { iconName: 'i-qr', onclick: () => {
+    const rows = filtered().filter((s) => s.status === 'active' && s.board_code);
+    if (!rows.length) { toast(A.noMatch, { danger: true }); return; }
+    printCards(rows);
+  } });
+
+  put(main, 
+    pageHead(O.students.title, plural(list.filter((s) => s.status === 'active').length, A.studentsCount), [
+      print, button(O.students.add, { kind: 'primary', iconName: 'i-plus', href: '#/company/students/new' })]),
+    pending.length ? requestsSection(pending) : null,
+    h('div', { class: 'filters', role: 'search' },
+      h('div', { class: 'search' }, icon('i-search'), search),
+      h('div', { class: 'filters__group' }, schoolSel, routeSel, statusSel),
+      count),
+    body);
+  draw();
+}
+
+function requestsSection(pending) {
+  return listGroup({
+    header: O.students.requests,
+    rows: pending.map((s) => {
+      const ok = button(O.students.requestApprove, { kind: 'primary' });
+      const no = button(O.students.requestReject, { kind: 'danger-plain' });
+      ok.addEventListener('click', () => act(ok, async () => { await api('approve_student', { p_student: s.id }); toast(A.approved); refresh(); }));
+      no.addEventListener('click', async () => {
+        if (!await confirmDialog({ title: fill(A.rejectConfirm, { name: s.full_name }), confirm: O.students.requestReject, danger: true })) return;
+        await act(no, async () => { await api('set_student_status', { p_student: s.id, p_status: 'inactive' }); toast(A.rejected); refresh(); });
+      });
+      return h('div', { class: 'list-row list-row--tall' },
+        h('span', { class: `avatar avatar--${avatarTone(s.id)}`, 'aria-hidden': 'true' }, s.full_name.charAt(0)),
+        h('span', { class: 'list-row__body' }, h('span', { class: 'list-row__title' }, s.full_name),
+          h('span', { class: 'list-row__subtitle' }, [s.school_name, s.grade].filter(Boolean).join(' · ') || '—')),
+        h('span', { class: 'cluster' }, ok, no));
+    }),
+  });
+}
+
+async function viewStudent(main, id, live) {
+  const setup = await loadSetup();
+  const isNew = id === 'new';
+  const st = isNew ? null : await api('owner_student', { p_student: id });
+  if (!live()) return;
+  setCompanyTitle();
+
+  const back = h('a', { class: 'btn btn--plain btn--sm', href: '#/company/students' }, icon('i-chevron-back'), h('span', {}, O.students.title));
+  const name = field(O.students.name, input(st?.full_name, { maxlength: 80, autocomplete: 'off', 'data-autofocus': isNew || null }));
+  const grade = field(O.students.grade, input(st?.grade, { maxlength: 30 }), { optional: true });
+  const school = field(O.students.school, select([{ value: '', label: A.choose }, ...setup.schools.map((s) => ({ value: s.id, label: s.name }))], st?.school_id));
+  const label = field(A.homeLabel, input(st?.home_stop_label, { maxlength: 120 }), { optional: true, hint: A.homeLabelHint, full: true });
+  const save = h('button', { class: 'btn btn--primary', type: 'submit' }, t.common.save);
+  const form = h('form', { class: 'form-grid', novalidate: true }, name.el, grade.el, school.el, label.el,
+    h('div', { class: 'form-actions form-grid__full' }, save, isNew ? button(t.common.cancel, { href: '#/company/students', sm: false }) : null));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const n = clean(name.control.value);
+    if (n.length < 2) { name.setError(t.errors.required); name.control.focus(); return; }
+    if (!school.control.value) { school.setError(t.errors.required); return; }
+    act(save, async () => {
+      const newId = await api('save_student', { p_company: S.company, p_student: st?.id || null, p_full_name: n,
+        p_grade: clean(grade.control.value) || null, p_school: school.control.value, p_home_stop_label: clean(label.control.value) || null });
+      invalidate();
+      toast(t.common.saved);
+      if (isNew) location.hash = `#/company/students/${newId}`; else refresh();
+    });
+  });
+
+  const dataCard = h('div', { class: 'card card--lg' }, h('section', { class: 'form-section' },
+    h('h3', { class: 'form-section__title' }, A.studentData), h('p', { class: 'form-section__text' }, A.studentDataText), form));
+
+  if (isNew) {
+    put(main, h('div', { class: 'stack stack--md' }, h('div', {}, back), pageHead(O.students.add), dataCard));
+    return;
+  }
+
+  const side = [];
+  const preview = h('div', { class: 'student-cards' }, studentCardEl(st));
+  side.push(h('div', { class: 'stack stack--sm' },
+    h('h3', { class: 'section-title' }, O.students.card),
+    preview,
+    h('div', { class: 'cluster' },
+      button(O.students.cardPrint, { iconName: 'i-qr', onclick: () => printCards([st]) }),
+      button(A.cardDownload, { onclick: () => downloadCard(st) })),
+    h('p', { class: 'text-footnote text-secondary' }, A.cardNote)));
+
+  put(main, h('div', { class: 'stack stack--md' },
+    h('div', {}, back),
+    pageHead(st.full_name, [st.school_name, st.status === 'inactive' ? A.statusArchived : null].filter(Boolean).join(' · ')),
+    h('div', { class: 'split' },
+      h('div', { class: 'stack stack--md' }, dataCard, routeCard(st, setup), guardiansCard(st), medicalCard(st), archiveCard(st)),
+      h('div', { class: 'stack stack--md' }, ...side))));
+}
+
+function routeCard(st, setup) {
+  const routes = setup.routes.filter((r) => r.is_active && (!st.school_id || r.school_id === st.school_id));
+  const route = field(O.students.route, select([{ value: '', label: A.noRoute }, ...routes.map((r) => ({ value: r.id, label: r.name }))], st.route_id));
+  const stop = field(O.students.stop, select([], null));
+  const fillStops = () => {
+    const r = setup.routes.find((x) => x.id === route.control.value);
+    put(stop.control, ...(r ? r.stops : []).map((s) => h('option', { value: s.id, selected: s.id === st.stop_id }, `${s.seq}. ${s.name}`)));
+    stop.control.disabled = !r || !r.stops.length;
+    stop.el.hidden = !r;
+  };
+  route.control.addEventListener('change', fillStops);
+  fillStops();
+  let dir = st.direction || 'both';
+  const dirSeg = segmented(`dir-${st.id}`, A.direction, [
+    { value: 'both', label: t.common.tripBoth }, { value: 'to_school', label: t.common.tripMorningShort }, { value: 'to_home', label: t.common.tripReturnShort },
+  ], dir, (v) => { dir = v; });
+  const save = h('button', { class: 'btn btn--primary', type: 'submit' }, t.common.save);
+  const form = h('form', { class: 'form-grid', novalidate: true }, route.el, stop.el,
+    h('div', { class: 'field form-grid__full' }, h('span', { class: 'field__label' }, A.direction), dirSeg),
+    h('div', { class: 'form-actions form-grid__full' }, save));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (route.control.value && !stop.control.value) { stop.setError(A.addStopsFirst); return; }
+    act(save, async () => {
+      await api('assign_student', { p_student: st.id, p_route: route.control.value || null, p_stop: stop.control.value || null, p_direction: dir });
+      invalidate();
+      toast(t.common.saved);
+      refresh();
+    });
+  });
+  return h('div', { class: 'card card--lg' }, h('section', { class: 'form-section' },
+    h('h3', { class: 'form-section__title' }, A.routeSection), h('p', { class: 'form-section__text' }, A.routeSectionText), form));
+}
+
+function guardiansCard(st) {
+  const rows = st.guardians.map((g) => listRow({
+    iconName: 'i-user-check', title: g.full_name, subtitle: [g.relation ? (t.common.relations[g.relation] || g.relation) : null].filter(Boolean).join(''),
+    trailing: phoneLink(g.phone, g.full_name),
+  }));
+  const invites = st.invites.map((i) => {
+    const revoke = button(O.students.inviteRevoke, { kind: 'danger-plain' });
+    revoke.addEventListener('click', async () => {
+      if (!await confirmDialog({ title: A.inviteRevokeConfirm, confirm: O.students.inviteRevoke, danger: true })) return;
+      await act(revoke, async () => { await api('revoke_invite', { p_invite: i.id }); toast(A.inviteRevoked); refresh(); });
+    });
+    return listRow({ iconName: 'i-clock', iconTone: 'neutral', title: ltr(formatPhoneLocal(i.phone)),
+      subtitle: fill(O.students.inviteExpires, { date: formatDate(i.expires_at) }), trailing: revoke });
+  });
+  const create = button(O.students.inviteCreate, { kind: 'primary', iconName: 'i-plus', onclick: () => inviteSheet(st) });
+  const receivers = st.receivers.map((r) => listRow({ iconName: 'i-users', title: r.full_name, subtitle: r.relation || null,
+    trailing: phoneLink(r.phone, r.full_name) }));
+  return h('div', { class: 'card card--lg stack stack--md' },
+    h('h3', { class: 'form-section__title' }, A.guardians),
+    rows.length ? h('ul', { class: 'list' }, ...rows.map((r) => h('li', {}, r))) : h('p', { class: 'text-secondary' }, O.students.notLinked),
+    invites.length ? h('div', { class: 'stack stack--xs' }, h('p', { class: 'text-subhead text-secondary' }, A.openInvites),
+      h('ul', { class: 'list' }, ...invites.map((r) => h('li', {}, r)))) : null,
+    st.status !== 'inactive' ? h('div', { class: 'stack stack--xs' }, h('p', { class: 'text-subhead text-secondary' }, A.inviteHelp), h('div', {}, create)) : null,
+    receivers.length ? h('div', { class: 'stack stack--xs' }, h('p', { class: 'text-subhead text-secondary' }, O.students.receivers),
+      h('ul', { class: 'list' }, ...receivers.map((r) => h('li', {}, r)))) : null);
+}
+
+function inviteSheet(st) {
+  formSheet(O.students.inviteCreate, (form, sh) => {
+    const phone = field(O.students.guardianPhone, input('', { type: 'tel', inputmode: 'tel', dir: 'ltr', class: 'input input--ltr', maxlength: 20,
+      placeholder: t.auth.phonePlaceholder }), { hint: A.inviteHint });
+    form.append(phone.el);
+    return async () => {
+      const p = normalizeSaudiPhone(phone.control.value);
+      if (!p) { phone.setError(t.errors.phoneInvalid); return false; }
+      const inv = await api('create_invite', { p_student: st.id, p_phone: p });
+      sh.close();
+      inviteCreatedSheet(st, inv);
+      return false;
+    };
+  }, { submitLabel: O.students.inviteCreate });
+}
+
+/** The code is shown once (only its HMAC is stored, F-7). */
+function inviteCreatedSheet(st, inv) {
+  const sh = sheetDialog(O.students.inviteCode, { closeLabel: t.common.done });
+  sh.dlg.addEventListener('close', refresh);
+  const shareText = fill(O.students.inviteShareText, { name: st.full_name, code: inv.code });
+  const copy = button(A.copyCode, { kind: 'secondary', sm: false, block: true });
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(inv.code); toast(A.copied); } catch { toast(A.copyFailed, { danger: true }); }
+  });
+  const share = navigator.share ? button(O.students.inviteShare, { kind: 'primary', sm: false, block: true, onclick: async () => {
+    try { await navigator.share({ text: shareText }); } catch { /* closed */ }
+  } }) : null;
+  sh.body.append(h('div', { class: 'stack stack--md text-center' },
+    h('p', { class: 'text-subhead text-secondary' }, ...fillNodes(O.students.inviteFor, { phone: ltr(formatPhoneLocal(inv.phone)) })),
+    h('p', { class: 'text-large-title num', dir: 'ltr', 'aria-label': inv.code.split('').join(' ') },
+      `${inv.code.slice(0, 4)} ${inv.code.slice(4)}`),
+    h('p', { class: 'text-subhead' }, fill(O.students.inviteExpires, { date: formatDate(inv.expires_at) })),
+    h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-lock'), h('span', {}, A.inviteOnce)),
+    h('div', { class: 'btn-stack' }, share, copy)));
+  sh.open();
+}
+
+function medicalCard(st) {
+  const kids = [];
+  if (!st.medical_consent) {
+    kids.push(h('p', { class: 'icon-line text-subhead text-secondary' }, icon('i-lock'), h('span', {}, O.students.medicalNoConsent)));
+  } else {
+    kids.push(h('p', { class: 'text-subhead' }, st.has_medical_note ? A.medicalSaved : A.medicalNone));
+    const actions = [];
+    if (st.has_medical_note && isOwner()) {
+      const view = button(A.medicalView, { iconName: 'i-medical' });
+      view.addEventListener('click', () => act(view, async () => {
+        const r = await api('student_medical', { p_student: st.id });
+        const sh = sheetDialog(O.students.medical, { closeLabel: t.common.close });
+        sh.body.append(h('div', { class: 'stack stack--md' },
+          h('p', { class: 'text-body' }, r.allowed ? (r.notes || A.medicalNone) : errorText(r.error || 'not_allowed')),
+          h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-info'), h('span', {}, O.students.medicalViewLogged))));
+        sh.open();
+      }, { busyText: t.common.loading }));
+      actions.push(view);
+    }
+    actions.push(button(st.has_medical_note ? A.medicalReplace : A.medicalAdd, { onclick: () => medicalSheet(st) }));
+    if (st.has_medical_note) {
+      const del = button(A.medicalClear, { kind: 'danger-plain' });
+      del.addEventListener('click', async () => {
+        if (!await confirmDialog({ title: A.medicalClearConfirm, confirm: A.medicalClear, danger: true })) return;
+        await act(del, async () => { await api('set_student_medical_note', { p_student: st.id, p_notes: null }); toast(A.medicalCleared); refresh(); });
+      });
+      actions.push(del);
+    }
+    kids.push(h('div', { class: 'cluster' }, ...actions));
+    kids.push(h('p', { class: 'text-footnote text-secondary' }, isOwner() ? O.students.medicalViewLogged : A.medicalStaffNote));
+  }
+  return h('div', { class: 'card card--lg stack stack--sm' }, h('h3', { class: 'form-section__title' }, O.students.medical), ...kids);
+}
+
+function medicalSheet(st) {
+  formSheet(O.students.medical, (form) => {
+    const note = field(O.students.medical, textarea('', { maxlength: 1000, rows: 4 }), { hint: A.medicalHint });
+    form.append(note.el);
+    return async () => {
+      const v = clean(note.control.value);
+      if (v.length < 2) { note.setError(t.errors.required); return false; }
+      await api('set_student_medical_note', { p_student: st.id, p_notes: v });
+      toast(A.medicalSavedToast);
+      refresh();
+      return true;
+    };
+  });
+}
+
+function archiveCard(st) {
+  const archived = st.status === 'inactive';
+  const btn = button(archived ? A.restore : A.archive, { kind: archived ? 'secondary' : 'danger-plain' });
+  btn.addEventListener('click', async () => {
+    if (!archived && !await confirmDialog({ title: fill(A.archiveConfirm, { name: st.full_name }), text: A.archiveText, confirm: A.archive, danger: true })) return;
+    await act(btn, async () => {
+      await api('set_student_status', { p_student: st.id, p_status: archived ? 'active' : 'inactive' });
+      invalidate();
+      toast(archived ? A.restored : A.archived);
+      refresh();
+    });
+  });
+  return h('div', { class: 'card stack stack--xs' }, h('p', { class: 'text-subhead text-secondary' }, archived ? A.archivedText : A.archiveHint), h('div', {}, btn));
+}
+
+// -------------------------------------------------------------- student card
+
+function studentCardEl(st) {
+  const qr = h('div', { class: 'student-card__qr' });
+  if (st.board_code) qr.append(qrSvg(`BUSNA-${st.board_code}`, { label: fill(A.qrLabel, { code: st.board_code }) }));
+  return h('article', { class: 'student-card' },
+    h('div', { class: 'student-card__head' }, h('img', { class: 'student-card__logo', src: 'assets/logo.svg', alt: '' }),
+      h('span', { class: 'student-card__company' }, S.companyName)),
+    h('div', { class: 'student-card__info' }, h('p', { class: 'student-card__name' }, st.full_name),
+      h('p', { class: 'student-card__school' }, st.school_name || '')),
+    h('div', { class: 'student-card__foot' }, h('span', { class: 'student-card__label' }, A.cardCode),
+      h('span', { class: 'student-card__code' }, st.board_code || '—')),
+    qr);
+}
+
+/** Print only the cards (design §26 print flow): 10 cards per A4 page. */
+function printCards(list) {
+  const sheet = h('div', { class: 'student-cards print-sheet print-only' }, ...list.map(studentCardEl));
+  document.body.append(sheet);
+  document.body.classList.add('print-only-cards');
+  const done = () => { sheet.remove(); document.body.classList.remove('print-only-cards'); };
+  window.addEventListener('afterprint', done, { once: true });
+  setTimeout(() => { window.print(); setTimeout(() => { if (sheet.isConnected && !matchMedia('print').matches) done(); }, 1000); }, 50);
+}
+
+/** PNG of one card (ID-1, 85.6 × 54 mm at 300 dpi), drawn on a canvas; nothing leaves the device. */
+async function downloadCard(st) {
+  const W = 1011;
+  const H = 638;
+  const canvas = h('canvas', { width: W, height: H });
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#fff';
+  c.beginPath();
+  c.roundRect(0, 0, W, H, 38);
+  c.fill();
+  c.strokeStyle = '#D1D1D6';
+  c.lineWidth = 3;
+  c.stroke();
+  const logo = new Image();
+  logo.src = 'assets/logo.svg';
+  try { await logo.decode(); c.drawImage(logo, W - 60 - 72, 48, 72, 72); } catch { /* text only */ }
+  c.direction = 'rtl';
+  c.textAlign = 'right';
+  c.fillStyle = '#3C3C43';
+  c.font = '600 34px system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif';
+  c.fillText(S.companyName, W - 150, 96);
+  c.fillStyle = '#000';
+  c.font = '700 56px system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif';
+  c.fillText(st.full_name, W - 60, 260, W - 420);
+  c.fillStyle = '#3C3C43';
+  c.font = '400 38px system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif';
+  c.fillText(st.school_name || '', W - 60, 320, W - 420);
+  c.font = '500 30px system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif';
+  c.fillText(A.cardCode, W - 60, 520);
+  c.direction = 'ltr';
+  c.font = '700 52px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  c.fillStyle = '#000';
+  c.fillText(st.board_code || '', W - 60, 585);
+  if (st.board_code) drawQr(c, `BUSNA-${st.board_code}`, 60, H - 60 - 307, 307);
+  canvas.toBlob((blob) => {
+    if (!blob) { toast(t.errors.generic, { danger: true }); return; }
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: `busna-card-${st.board_code || 'student'}.png` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }, 'image/png');
+}
+
+// ================================================================== routes
+
+async function viewRoutes(main, id, live) {
+  const setup = await loadSetup(true);
+  if (!live()) return;
+  setCompanyTitle();
+  if (id) return viewRoute(main, id, setup);
+  const routes = setup.routes;
+  put(main, 
+    pageHead(O.routes.title, plural(routes.filter((r) => r.is_active).length, A.routesCount),
+      [button(O.routes.add, { kind: 'primary', iconName: 'i-plus', href: '#/company/routes/new' })]),
+    routes.length ? table(O.routes.title, [
+      { label: A.routeName, primary: true }, { label: O.students.school }, { label: O.trips.bus }, { label: O.trips.driver },
+      { label: O.trips.attendant }, { label: A.times }, { label: O.routes.stops, num: true }, { label: t.common.students, num: true },
+      { label: A.cols.actions, actions: true, hidden: true },
+    ], routes.map((r) => [
+      h('a', { href: `#/company/routes/${r.id}` }, r.name, r.is_active ? null : ` (${A.statusArchived})`),
+      r.school_name, r.bus_label || '—', r.driver_name || '—', r.attendant_name || O.trips.noAttendant,
+      h('span', { class: 'num' }, [r.to_school_time, r.to_home_time].map((x) => x || '—').join(' · ')),
+      String(r.stops.length), String(r.students),
+      button(t.common.edit, { href: `#/company/routes/${r.id}`, aria: fill(A.openFor, { name: r.name }) }),
+    ])) : emptyState({ iconName: 'i-route', title: O.routes.empty,
+      action: setup.schools.length ? button(O.routes.add, { kind: 'primary', href: '#/company/routes/new', sm: false }) : h('p', { class: 'text-secondary' }, A.addSchoolFirst) }));
+}
+
+function viewRoute(main, id, setup) {
+  const isNew = id === 'new';
+  const r = isNew ? null : setup.routes.find((x) => x.id === id);
+  if (!isNew && !r) throw new ApiError('not_found');
+  const back = h('a', { class: 'btn btn--plain btn--sm', href: '#/company/routes' }, icon('i-chevron-back'), h('span', {}, O.routes.title));
+
+  const name = field(A.routeName, input(r?.name, { maxlength: 80, 'data-autofocus': isNew || null }));
+  const school = field(O.students.school, select([{ value: '', label: A.choose }, ...setup.schools.map((s) => ({ value: s.id, label: s.name }))], r?.school_id));
+  const bus = field(O.trips.bus, select(busOptions(setup), r?.bus_id));
+  const drv = field(A.defaultDriver, select(crewOptions(setup, 'driver', { none: A.none }), r?.default_driver_id));
+  const att = field(A.defaultAttendant, select(crewOptions(setup, 'attendant', { none: O.trips.noAttendant }), r?.default_attendant_id));
+  const tSchool = field(A.toSchoolTime, input(r?.to_school_time, { type: 'time', dir: 'ltr' }), { optional: true });
+  const tHome = field(A.toHomeTime, input(r?.to_home_time, { type: 'time', dir: 'ltr' }), { optional: true });
+  const save = h('button', { class: 'btn btn--primary', type: 'submit' }, t.common.save);
+  const form = h('form', { class: 'form-grid', novalidate: true }, name.el, school.el, tSchool.el, tHome.el, bus.el, drv.el, att.el,
+    h('div', { class: 'form-actions form-grid__full' }, save, isNew ? button(t.common.cancel, { href: '#/company/routes', sm: false }) : null));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const n = clean(name.control.value);
+    if (n.length < 2) { name.setError(t.errors.required); name.control.focus(); return; }
+    if (!school.control.value) { school.setError(t.errors.required); return; }
+    act(save, async () => {
+      const newId = await api('save_route', { p_company: S.company, p_route: r?.id || null, p_name: n, p_school: school.control.value,
+        p_bus: bus.control.value || null, p_driver: drv.control.value || null, p_attendant: att.control.value || null,
+        p_to_school_time: tSchool.control.value || null, p_to_home_time: tHome.control.value || null });
+      invalidate();
+      toast(t.common.saved);
+      if (isNew) location.hash = `#/company/routes/${newId}`; else refresh();
+    });
+  });
+  const dataCard = h('div', { class: 'card card--lg' }, h('section', { class: 'form-section' },
+    h('h3', { class: 'form-section__title' }, A.routeData), h('p', { class: 'form-section__text' }, A.routeDataText), form));
+  if (isNew) {
+    put(main, h('div', { class: 'stack stack--md' }, h('div', {}, back), pageHead(O.routes.add), dataCard));
+    return;
+  }
+  const toggle = button(r.is_active ? A.routeStop : A.routeStart, { kind: r.is_active ? 'danger-plain' : 'secondary' });
+  toggle.addEventListener('click', async () => {
+    if (r.is_active && !await confirmDialog({ title: A.routeStopConfirm, text: A.routeStopText, confirm: A.routeStop, danger: true })) return;
+    await act(toggle, async () => { await api('set_route_active', { p_route: r.id, p_active: !r.is_active }); invalidate(); refresh(); });
+  });
+  put(main, h('div', { class: 'stack stack--md' },
+    h('div', {}, back),
+    pageHead(r.name, `${r.school_name} · ${plural(r.students, A.studentsCount)}`),
+    h('div', { class: 'split' },
+      h('div', { class: 'stack stack--md' }, stopsEditor(r, setup)),
+      h('div', { class: 'stack stack--md' }, dataCard, h('div', { class: 'card stack stack--xs' },
+        h('p', { class: 'text-subhead text-secondary' }, r.is_active ? A.routeStopHint : A.routeStoppedText), h('div', {}, toggle))))));
+}
+
+/** Ordered stops with move up / down (keyboard and screen-reader friendly), rename, add, remove. */
+function stopsEditor(r, setup) {
+  let stops = r.stops.map((s) => ({ ...s }));
+  let dirty = false;
+  const list = h('ol', { class: 'list' });
+  const saveBtn = h('button', { class: 'btn btn--primary', type: 'button', disabled: true }, A.saveOrder);
+  const status = h('p', { class: 'text-footnote text-secondary', 'aria-live': 'polite' });
+  const mark = () => { dirty = true; saveBtn.disabled = false; status.textContent = A.unsaved; };
+
+  const draw = (focusIdx = null, focusDir = null) => {
+    clear(list);
+    stops.forEach((s, i) => {
+      const up = h('button', { class: 'btn btn--plain btn--icon', type: 'button', 'aria-label': fill(A.moveUp, { name: s.name }), disabled: i === 0 || null },
+        upIcon());
+      const down = h('button', { class: 'btn btn--plain btn--icon', type: 'button', 'aria-label': fill(A.moveDown, { name: s.name }), disabled: i === stops.length - 1 || null },
+        icon('i-chevron-down'));
+      const del = h('button', { class: 'btn btn--plain btn--icon', type: 'button', 'aria-label': fill(A.removeStop, { name: s.name }) }, icon('i-x'));
+      up.addEventListener('click', () => { [stops[i - 1], stops[i]] = [stops[i], stops[i - 1]]; mark(); draw(i - 1, 'up'); });
+      down.addEventListener('click', () => { [stops[i + 1], stops[i]] = [stops[i], stops[i + 1]]; mark(); draw(i + 1, 'down'); });
+      del.addEventListener('click', async () => {
+        if (s.students?.length) { toast(A.stopHasStudents, { danger: true }); return; }
+        stops.splice(i, 1); mark(); draw();
+      });
+      const kids = (s.students || []).map((x) => x.full_name);
+      const row = h('li', {}, h('div', { class: 'list-row list-row--tall' },
+        h('span', { class: 'list-row__icon list-row__icon--soft num', 'aria-hidden': 'true' }, String(i + 1)),
+        h('span', { class: 'list-row__body' },
+          h('span', { class: 'list-row__title' }, s.name),
+          h('span', { class: 'list-row__subtitle' }, kids.length ? `${plural(kids.length, A.studentsCount)}: ${joinNames(kids)}` : A.noStudentsAtStop)),
+        h('span', { class: 'row' }, h('span', { class: 'stack' }, up, down), del)));
+      row.querySelector('.row').style.gap = 'var(--space-1)';
+      row.querySelector('.stack').style.gap = '0';
+      list.append(row);
+      if (focusIdx === i) (focusDir === 'up' ? (up.disabled ? down : up) : (down.disabled ? up : down)).focus();
+    });
+    if (!stops.length) list.append(h('li', {}, h('div', { class: 'list-row' }, h('span', { class: 'list-row__body text-secondary' }, A.noStops))));
+  };
+
+  const addName = input('', { maxlength: 80, placeholder: A.stopNamePlaceholder, 'aria-label': A.stopName });
+  const addBtn = button(O.routes.addStop, { iconName: 'i-plus' });
+  addBtn.addEventListener('click', () => {
+    const n = clean(addName.value);
+    if (n.length < 2) { addName.focus(); return; }
+    stops.push({ id: null, name: n, lat: null, lng: null, students: [] });
+    addName.value = '';
+    mark();
+    draw();
+  });
+  addName.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addBtn.click(); } });
+
+  saveBtn.addEventListener('click', () => act(saveBtn, async () => {
+    const saved = await api('save_route_stops', { p_route: r.id, p_stops: stops.map((s) => ({ id: s.id || undefined, name: s.name, lat: s.lat ?? undefined, lng: s.lng ?? undefined })) });
+    dirty = false;
+    invalidate();
+    toast(A.orderSaved);
+    stops = saved.map((s) => ({ ...s, students: (stops.find((x) => x.id === s.id) || {}).students || [] }));
+    saveBtn.disabled = true;
+    status.textContent = '';
+    draw();
+    refresh();
+  }));
+
+  // assign a child of this school to a stop
+  const assign = assignToStop(r, setup);
+  draw();
+  return h('div', { class: 'card card--lg stack stack--md' },
+    h('div', { class: 'row row--between' }, h('h3', { class: 'form-section__title' }, O.routes.stops)),
+    h('p', { class: 'text-subhead text-secondary' }, A.reorderHint),
+    list,
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, addName), addBtn),
+    h('div', { class: 'cluster' }, saveBtn, status),
+    assign);
+}
+
+function assignToStop(r, setup) {
+  if (!r.stops.length) return null;
+  const wrap = h('div', { class: 'stack stack--sm' }, h('h4', { class: 'text-headline' }, A.assignTitle), h('p', { class: 'text-subhead text-secondary' }, A.assignText));
+  const studentSel = select([{ value: '', label: A.loadingStudents }], '', { 'aria-label': t.common.student });
+  const stopSel = select(r.stops.map((s) => ({ value: s.id, label: `${s.seq}. ${s.name}` })), r.stops[0].id, { 'aria-label': t.common.stop });
+  const go = button(A.assignButton, { kind: 'primary' });
+  wrap.append(h('div', { class: 'form-grid' }, field(t.common.student, studentSel).el, field(t.common.stop, stopSel).el,
+    h('div', { class: 'form-actions form-grid__full' }, go)));
+  api('owner_students', { p_company: S.company }).then((list) => {
+    const options = list.filter((s) => s.status === 'active' && s.route_id !== r.id && (!s.school_id || s.school_id === r.school_id));
+    put(studentSel, h('option', { value: '' }, options.length ? A.choose : A.noStudentsToAssign),
+      ...options.map((s) => h('option', { value: s.id }, s.route_name ? `${s.full_name} (${s.route_name})` : s.full_name)));
+  }).catch(() => { put(studentSel, h('option', { value: '' }, t.errors.generic)); });
+  go.addEventListener('click', () => {
+    if (!studentSel.value) { studentSel.focus(); return; }
+    act(go, async () => {
+      await api('assign_student', { p_student: studentSel.value, p_route: r.id, p_stop: stopSel.value, p_direction: 'both' });
+      invalidate();
+      toast(t.common.saved);
+      refresh();
+    });
+  });
+  return wrap;
+}
+
+// =================================================================== buses
+
+async function viewBuses(main, _id, live) {
+  const setup = await loadSetup(true);
+  if (!live()) return;
+  setCompanyTitle();
+  put(main, 
+    pageHead(O.buses.title, plural(setup.buses.filter((b) => b.is_active).length, A.busesCount),
+      [button(O.buses.add, { kind: 'primary', iconName: 'i-plus', onclick: () => busSheet(null) })]),
+    setup.buses.length ? table(O.buses.title, [
+      { label: O.buses.name, primary: true }, { label: O.buses.plate }, { label: O.buses.capacity, num: true },
+      { label: A.routesCol, num: true }, { label: A.cols.status }, { label: A.cols.actions, actions: true, hidden: true },
+    ], setup.buses.map((b) => {
+      const toggle = button(b.is_active ? A.deactivate : A.activate, { kind: b.is_active ? 'danger-plain' : 'secondary' });
+      toggle.addEventListener('click', () => act(toggle, async () => {
+        await api('set_bus_active', { p_bus: b.id, p_active: !b.is_active });
+        invalidate();
+        refresh();
+      }));
+      return [
+        b.label || b.plate_number,
+        h('bdi', { dir: 'rtl' }, b.plate_number),
+        b.capacity != null ? String(b.capacity) : '—',
+        String(b.routes),
+        activeStatus(b.is_active),
+        h('div', { class: 'cluster' }, button(t.common.edit, { onclick: () => busSheet(b) }), toggle),
+      ];
+    })) : emptyState({ iconName: 'i-bus', title: O.buses.empty }));
+}
+
+const activeStatus = (on) => h('span', { class: `status ${on ? 'status--done' : 'status--absent'}` }, icon(on ? 'i-check' : 'i-minus'), on ? A.active : A.inactive);
+
+function busSheet(b) {
+  formSheet(b ? t.common.edit : O.buses.add, (form) => {
+    const label = field(O.buses.name, input(b?.label, { maxlength: 40, placeholder: A.busNamePlaceholder }), { optional: true });
+    const plate = field(O.buses.plate, input(b?.plate_number, { maxlength: 20 }));
+    const cap = field(O.buses.capacity, input(b?.capacity, { type: 'text', inputmode: 'numeric', maxlength: 3, dir: 'ltr', class: 'input input--ltr' }), { optional: true });
+    form.append(label.el, plate.el, cap.el);
+    return async () => {
+      const p = clean(plate.control.value);
+      if (p.length < 2) { plate.setError(t.errors.required); return false; }
+      const c = clean(cap.control.value);
+      if (c && !/^\d{1,3}$/.test(c)) { cap.setError(A.capacityInvalid); return false; }
+      await api('save_bus', { p_company: S.company, p_bus: b?.id || null, p_label: clean(label.control.value) || null, p_plate: p, p_capacity: c ? Number(c) : null });
+      invalidate();
+      toast(t.common.saved);
+      refresh();
+      return true;
+    };
+  });
+}
+
+// =================================================================== staff
+
+async function viewStaff(main, _id, live) {
+  const setup = await loadSetup(true);
+  if (!live()) return;
+  setCompanyTitle();
+  const owner = isOwner();
+  const ROLE = { owner: t.common.roles.owner, staff: A.roleStaff, driver: t.common.roles.driver, attendant: t.common.roles.attendant };
+  const rows = setup.staff.map((m) => {
+    let action = null;
+    if (owner && m.role !== 'owner' && !m.is_me) {
+      action = button(m.is_active ? O.staff.deactivate : O.staff.activate, { kind: m.is_active ? 'danger-plain' : 'secondary' });
+      action.addEventListener('click', async () => {
+        if (m.is_active && !await confirmDialog({ title: fill(A.deactivateConfirm, { name: m.full_name }), text: A.deactivateText, confirm: O.staff.deactivate, danger: true })) return;
+        await act(action, async () => { await api('set_member_active', { p_member: m.member_id, p_active: !m.is_active }); invalidate(); refresh(); });
+      });
+    }
+    if (owner && !action) action = h('span', { class: 'text-footnote text-secondary' }, m.is_me ? A.you : '');
+    const row = [userCell(m.full_name, m.user_id), ROLE[m.role], m.phone ? ltr(formatPhoneLocal(m.phone)) : '—', activeStatus(m.is_active)];
+    return owner ? [...row, action] : row;
+  });
+  const invites = setup.staff_invites.map((i) => {
+    const revoke = button(O.students.inviteRevoke, { kind: 'danger-plain' });
+    revoke.addEventListener('click', () => act(revoke, async () => { await api('revoke_staff_invite', { p_invite: i.id }); invalidate(); refresh(); }));
+    return [userCell(i.full_name, i.id), ROLE[i.role], ltr(formatPhoneLocal(i.phone)),
+      h('span', { class: 'status status--waiting' }, icon('i-clock'), A.waitingSignIn), revoke];
+  });
+  const cols = [{ label: O.staff.name, primary: true }, { label: O.staff.role }, { label: O.staff.phone }, { label: A.cols.status },
+    owner ? { label: A.cols.actions, actions: true, hidden: true } : null].filter(Boolean);
+  put(main, 
+    pageHead(O.staff.title, plural(setup.staff.filter((m) => m.is_active).length, A.membersCount),
+      [owner ? button(A.staffAdd, { kind: 'primary', iconName: 'i-plus', onclick: () => staffSheet() }) : null]),
+    owner ? null : h('p', { class: 'icon-line text-subhead text-secondary' }, icon('i-info'), h('span', {}, A.staffOwnerOnly)),
+    rows.length ? table(O.staff.title, cols, rows) : emptyState({ iconName: 'i-users', title: O.staff.empty }),
+    invites.length ? section(A.pendingInvites, table(A.pendingInvites, cols, invites)) : null);
+}
+
+function staffSheet() {
+  let role = 'driver';
+  formSheet(A.staffAdd, (form) => {
+    form.append(h('div', { class: 'field' }, h('span', { class: 'field__label' }, O.staff.role),
+      segmented('staff-role', O.staff.role, [
+        { value: 'driver', label: t.common.roles.driver }, { value: 'attendant', label: t.common.roles.attendant }, { value: 'staff', label: A.roleStaff },
+      ], role, (v) => { role = v; })));
+    const name = field(O.staff.name, input('', { maxlength: 80, autocomplete: 'off' }));
+    const phone = field(O.staff.phone, input('', { type: 'tel', inputmode: 'tel', dir: 'ltr', class: 'input input--ltr', maxlength: 20, placeholder: t.auth.phonePlaceholder }),
+      { hint: A.staffPhoneHint });
+    form.append(name.el, phone.el);
+    return async () => {
+      const n = clean(name.control.value);
+      if (n.length < 2) { name.setError(t.errors.required); return false; }
+      const p = normalizeSaudiPhone(phone.control.value);
+      if (!p) { phone.setError(t.errors.phoneInvalid); return false; }
+      const r = await api('invite_staff', { p_company: S.company, p_phone: p, p_role: role, p_full_name: n });
+      invalidate();
+      toast(r.status === 'active' ? O.staff.invited : A.staffPending);
+      refresh();
+      return true;
+    };
+  }, { submitLabel: t.common.add });
+}
+
+// ================================================================= schools
+
+async function viewSchools(main, _id, live) {
+  const setup = await loadSetup(true);
+  if (!live()) return;
+  setCompanyTitle();
+  put(main, 
+    pageHead(O.schools.title, plural(setup.schools.length, A.schoolsCount),
+      [button(O.schools.add, { kind: 'primary', iconName: 'i-plus', onclick: () => schoolSheet(null) })]),
+    setup.schools.length ? table(O.schools.title, [
+      { label: O.schools.name, primary: true }, { label: O.schools.district }, { label: A.location }, { label: t.common.students, num: true },
+      { label: A.routesCol, num: true }, { label: A.cols.actions, actions: true, hidden: true },
+    ], setup.schools.map((s) => {
+      const del = s.students || s.routes ? null : button(t.common.remove, { kind: 'danger-plain' });
+      del?.addEventListener('click', async () => {
+        if (!await confirmDialog({ title: fill(A.deleteConfirm, { name: s.name }), confirm: t.common.remove, danger: true })) return;
+        await act(del, async () => { await api('delete_school', { p_school: s.id }); invalidate(); refresh(); });
+      });
+      return [s.name, s.district || '—', s.lat != null ? A.locationSet : A.locationMissing, String(s.students), String(s.routes),
+        h('div', { class: 'cluster' }, button(t.common.edit, { onclick: () => schoolSheet(s) }), del)];
+    })) : emptyState({ iconName: 'i-school', title: O.schools.empty }));
+}
+
+function schoolSheet(s) {
+  formSheet(s ? t.common.edit : O.schools.add, (form) => {
+    const name = field(O.schools.name, input(s?.name, { maxlength: 120 }));
+    const district = field(O.schools.district, input(s?.district, { maxlength: 60 }), { optional: true });
+    const coords = field(A.coords, input(s?.lat != null ? `${s.lat}, ${s.lng}` : '', { dir: 'ltr', class: 'input input--ltr', inputmode: 'decimal', placeholder: '24.7136, 46.6753' }),
+      { optional: true, hint: A.coordsHint });
+    const here = button(A.useMyLocation, { iconName: 'i-locate' });
+    here.addEventListener('click', () => {
+      if (!navigator.geolocation) { toast(t.errors.locationUnavailable, { danger: true }); return; }
+      setBusy(here, true, t.common.loading);
+      navigator.geolocation.getCurrentPosition((p) => {
+        setBusy(here, false);
+        coords.control.value = `${p.coords.latitude.toFixed(6)}, ${p.coords.longitude.toFixed(6)}`;
+      }, (err) => {
+        setBusy(here, false);
+        toast(err.code === 1 ? t.errors.locationDenied : t.errors.locationUnavailable, { danger: true });
+      }, { enableHighAccuracy: true, timeout: 15000 });
+    });
+    form.append(name.el, district.el, coords.el, h('div', {}, here));
+    return async () => {
+      const n = clean(name.control.value);
+      if (n.length < 2) { name.setError(t.errors.required); return false; }
+      const raw = clean(coords.control.value);
+      let lat = null;
+      let lng = null;
+      if (raw) {
+        const m = /^(-?\d{1,2}(?:\.\d+)?)\s*[,،]\s*(-?\d{1,3}(?:\.\d+)?)$/.exec(raw);
+        if (!m || Math.abs(Number(m[1])) > 90 || Math.abs(Number(m[2])) > 180) { coords.setError(A.coordsInvalid); return false; }
+        lat = Number(m[1]);
+        lng = Number(m[2]);
+      }
+      await api('save_school', { p_company: S.company, p_school: s?.id || null, p_name: n, p_district: clean(district.control.value) || null, p_lat: lat, p_lng: lng });
+      invalidate();
+      toast(t.common.saved);
+      refresh();
+      return true;
+    };
+  });
+}
+
+// ================================================================ calendar
+
+async function viewCalendar(main, _id, live) {
+  const setup = await loadSetup(true);
+  if (!live()) return;
+  setCompanyTitle();
+  const today = riyadhToday();
+  const upcoming = setup.holidays.filter((x) => x.ends_on >= today);
+  const past = setup.holidays.filter((x) => x.ends_on < today);
+  const row = (x) => {
+    const del = button(t.common.remove, { kind: 'danger-plain' });
+    del.addEventListener('click', async () => {
+      if (!await confirmDialog({ title: fill(A.deleteConfirm, { name: x.title }), text: A.holidayDeleteText, confirm: t.common.remove, danger: true })) return;
+      await act(del, async () => { await api('delete_holiday', { p_holiday: x.id }); invalidate(); refresh(); });
+    });
+    const range = x.starts_on === x.ends_on ? formatDate(x.starts_on) : `${formatShortDate(x.starts_on)} – ${formatShortDate(x.ends_on)}`;
+    return listRow({ iconName: 'i-calendar', title: x.title, subtitle: range, trailing: x.ends_on >= today ? del : null });
+  };
+  put(main, 
+    pageHead(O.calendar.title, A.calendarMeta, [button(O.calendar.addOffDay, { kind: 'primary', iconName: 'i-plus', onclick: holidaySheet })]),
+    upcoming.length ? listGroup({ header: A.upcoming, rows: upcoming.map(row), footer: A.calendarFooter })
+      : emptyState({ iconName: 'i-calendar', title: O.calendar.empty }),
+    past.length ? listGroup({ header: A.past, rows: past.map(row) }) : null);
+}
+
+function holidaySheet() {
+  const today = riyadhToday();
+  formSheet(O.calendar.addOffDay, (form) => {
+    const from = field(A.fromDate, input(today, { type: 'date', min: today, dir: 'ltr' }));
+    const to = field(A.toDate, input(today, { type: 'date', min: today, dir: 'ltr' }));
+    from.control.addEventListener('change', () => { if (to.control.value < from.control.value) to.control.value = from.control.value; to.control.min = from.control.value; });
+    const reason = field(O.calendar.offDayReason, input('', { maxlength: 80, placeholder: A.holidayPlaceholder }));
+    form.append(h('div', { class: 'form-grid' }, from.el, to.el), reason.el, h('p', { class: 'text-footnote text-secondary' }, A.holidayNote));
+    return async () => {
+      const title = clean(reason.control.value);
+      if (!title) { reason.setError(t.errors.required); return false; }
+      if (!from.control.value || !to.control.value || to.control.value < from.control.value) { to.setError(t.added.errors.invalidDate); return false; }
+      const r = await api('save_holiday', { p_company: S.company, p_holiday: null, p_starts_on: from.control.value, p_ends_on: to.control.value, p_title: title });
+      invalidate();
+      toast(r.canceled_trips ? fill(A.holidaySavedTrips, { n: r.canceled_trips }) : A.holidaySaved);
+      refresh();
+      return true;
+    };
+  });
+}
+
+// =========================================================== announcements
+
+async function viewAnnouncements(main, _id, live) {
+  const [list, setup] = await Promise.all([api('owner_announcements', { p_company: S.company }), loadSetup(true)]);
+  if (!live()) return;
+  setCompanyTitle();
+  let audience = 'all';
+  const targetSchool = field(O.announcements.audienceSchool, select(setup.schools.map((s) => ({ value: s.id, label: s.name })), setup.schools[0]?.id));
+  const targetRoute = field(O.announcements.audienceRoute, select(setup.routes.filter((r) => r.is_active).map((r) => ({ value: r.id, label: r.name })), null));
+  const showTarget = () => { targetSchool.el.hidden = audience !== 'school'; targetRoute.el.hidden = audience !== 'route'; };
+  const aud = segmented('ann-aud', O.announcements.audience, [
+    { value: 'all', label: A.audienceAllShort }, { value: 'school', label: A.audienceSchoolShort, disabled: !setup.schools.length },
+    { value: 'route', label: A.audienceRouteShort, disabled: !setup.routes.length },
+  ], audience, (v) => { audience = v; showTarget(); });
+  const title = field(A.annTitle, input('', { maxlength: 80 }), { optional: true });
+  const text = field(O.announcements.textLabel, textarea('', { maxlength: 1000, rows: 4 }), { hint: A.annHint });
+  const send = h('button', { class: 'btn btn--primary', type: 'submit' }, icon('i-megaphone'), h('span', {}, O.announcements.send));
+  const form = h('form', { class: 'stack stack--md', novalidate: true },
+    h('div', { class: 'field' }, h('span', { class: 'field__label' }, O.announcements.audience), aud),
+    targetSchool.el, targetRoute.el, title.el, text.el, h('div', { class: 'form-actions' }, send));
+  showTarget();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = clean(text.control.value);
+    if (body.length < 2) { text.setError(t.errors.required); text.control.focus(); return; }
+    const target = audience === 'school' ? targetSchool.control.value : audience === 'route' ? targetRoute.control.value : null;
+    const who = audience === 'all' ? O.announcements.audienceAll : audience === 'school'
+      ? targetSchool.control.selectedOptions[0]?.textContent : targetRoute.control.selectedOptions[0]?.textContent;
+    if (!await confirmDialog({ title: A.annConfirm, text: fill(A.annConfirmText, { who }), confirm: O.announcements.send })) return;
+    act(send, async () => {
+      const r = await api('post_announcement', { p_company: S.company, p_audience: audience, p_target: target, p_body: body, p_title: clean(title.control.value) || null });
+      toast(fill(A.annSent, { n: r.recipients }));
+      refresh();
+    }, { busyText: t.common.sending });
+  });
+
+  const past = list.map((a) => h('li', {}, h('div', { class: 'list-row list-row--tall' },
+    h('span', { class: 'list-row__icon list-row__icon--soft' }, icon('i-megaphone')),
+    h('span', { class: 'list-row__body' },
+      h('span', { class: 'list-row__title' }, a.title),
+      h('span', { class: 'list-row__subtitle' }, a.body),
+      h('span', { class: 'list-row__subtitle' }, [
+        a.audience === 'all' ? O.announcements.audienceAll : a.target_name,
+        formatShortDate(a.created_at),
+        fill(A.annRecipients, { n: a.recipients }),
+      ].filter(Boolean).join(' · '))))));
+
+  put(main, 
+    pageHead(O.announcements.title, A.annMeta),
+    h('div', { class: 'split' },
+      h('div', { class: 'card card--lg' }, h('section', { class: 'form-section' },
+        h('h3', { class: 'form-section__title' }, O.announcements.new), h('p', { class: 'form-section__text' }, A.annText), form)),
+      section(A.annSentList, past.length ? h('ul', { class: 'list' }, ...past) : h('div', { class: 'card' }, h('p', { class: 'text-secondary' }, O.announcements.empty)))));
+}
+
+// ================================================================= reports
+
+const REPORTS = {
+  attendance: { label: () => O.reports.attendance, cols: ['day', 'trips', 'expected', 'boarded', 'no_show', 'absent'] },
+  on_time: { label: () => O.reports.trips, cols: ['day', 'route', 'direction', 'status', 'scheduled_at', 'started_at', 'ended_at', 'late_minutes'] },
+  absences: { label: () => A.reports.absences, cols: ['day', 'student', 'direction', 'reason', 'reported_at'] },
+  handovers: { label: () => A.reports.handovers, cols: ['day', 'student', 'route', 'dropped_at', 'receiver', 'relation', 'method', 'resolution', 'by'] },
+  medical_log: { label: () => O.reports.medicalLog, cols: ['viewed_at', 'student', 'viewer', 'role', 'allowed'], owner: true },
+  audit: { label: () => O.reports.audit, cols: ['at', 'action', 'entity', 'actor'], owner: true },
+};
+const TIME_COLS = new Set(['scheduled_at', 'started_at', 'ended_at', 'dropped_at', 'reported_at']);
+const DATETIME_COLS = new Set(['viewed_at', 'at']);
+
+function reportValue(kind, col, v) {
+  if (v == null || v === '') return '';
+  if (col === 'day') return formatDate(v);
+  if (TIME_COLS.has(col)) return formatTime(v);
+  if (DATETIME_COLS.has(col)) return `${formatShortDate(v)} ${formatTime(v)}`;
+  if (col === 'direction') return dirShort(v);
+  if (col === 'status') return A.tripStatus[v] || v;
+  if (col === 'allowed') return v ? A.reports.yes : A.reports.refused;
+  if (col === 'role') return { owner: t.common.roles.owner, driver: t.common.roles.driver, attendant: t.common.roles.attendant }[v] || v;
+  if (col === 'method') return A.reports.methods[v] || v;
+  if (col === 'resolution') return A.reports.resolutions[v] || v;
+  if (col === 'relation') return t.common.relations[v] || v;
+  return String(v);
+}
+
+async function viewReports(main, _id, live) {
+  if (!isOwner() && REPORTS[S.reportKind].owner) S.reportKind = 'attendance';
+  const today = riyadhToday();
+  const from = field(A.fromDate, input(S.reportFrom || addDays(today, -6), { type: 'date', max: today, dir: 'ltr', class: 'input input--sm' }));
+  const to = field(A.toDate, input(S.reportTo || today, { type: 'date', dir: 'ltr', class: 'input input--sm' }));
+  const kinds = Object.entries(REPORTS).filter(([, r]) => !r.owner || isOwner());
+  const kindSel = select(kinds.map(([k, r]) => ({ value: k, label: r.label() })), S.reportKind, { class: 'select select--sm', 'aria-label': A.reports.kind });
+  const out = h('div', { class: 'stack stack--md' });
+  const show = button(A.reports.show, { kind: 'primary' });
+  const csv = button(A.reports.csv, { iconName: 'i-chart' });
+  csv.disabled = true;
+  let last = null;
+
+  const run = async () => {
+    S.reportKind = kindSel.value;
+    S.reportFrom = from.control.value;
+    S.reportTo = to.control.value;
+    if (!from.control.value || !to.control.value || to.control.value < from.control.value) { to.setError(t.added.errors.invalidDate); return; }
+    to.setError(null);
+    await act(show, async () => {
+      const r = await api('owner_report', { p_company: S.company, p_kind: kindSel.value, p_from: from.control.value, p_to: to.control.value });
+      if (!live()) return;
+      last = r;
+      csv.disabled = !r.rows.length;
+      const def = REPORTS[r.kind];
+      put(out, 
+        h('p', { class: 'text-subhead text-secondary' }, `${def.label()} · ${formatShortDate(r.from)} – ${formatShortDate(r.to)} · ${plural(r.rows.length, A.reports.rowsCount)}`),
+        r.kind === 'medical_log' ? h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-lock'), h('span', {}, A.reports.medicalNote)) : null,
+        r.rows.length ? table(def.label(), def.cols.map((c, i) => ({ label: A.reports.cols[c] || c, primary: i === 0 })),
+          r.rows.slice(0, 500).map((row) => def.cols.map((c) => reportValue(r.kind, c, row[c]) || '—')))
+          : emptyState({ iconName: 'i-chart', title: A.reports.empty }),
+        r.rows.length > 500 ? h('p', { class: 'text-footnote text-secondary' }, A.reports.truncated) : null);
+    }, { busyText: t.common.loading });
+  };
+  show.addEventListener('click', run);
+  csv.addEventListener('click', () => {
+    if (!last) return;
+    const def = REPORTS[last.kind];
+    downloadCsv(`busna-${last.kind}-${last.from}-${last.to}.csv`, def.cols.map((c) => A.reports.cols[c] || c),
+      last.rows.map((row) => def.cols.map((c) => (['day', 'late_minutes', 'trips', 'expected', 'boarded', 'no_show', 'absent'].includes(c) ? row[c] : reportValue(last.kind, c, row[c])))));
+  });
+
+  setCompanyTitle();
+  put(main, 
+    pageHead(O.reports.title, A.reports.meta),
+    h('div', { class: 'card stack stack--md' },
+      h('div', { class: 'form-grid' }, field(A.reports.kind, kindSel).el, h('div', { class: 'form-grid' }, from.el, to.el)),
+      h('div', { class: 'cluster' }, show, csv)),
+    out);
+  await run();
+}
+
+/** CSV with a UTF-8 BOM (Excel opens Arabic correctly). Cells that a spreadsheet could run as a
+ *  formula are prefixed with ' (CSV injection). */
+function downloadCsv(filename, header, rows) {
+  const esc = (v) => {
+    let s = v == null ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const text = `\ufeff${[header, ...rows].map((r) => r.map(esc).join(',')).join('\r\n')}\r\n`;
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const a = h('a', { href: url, download: filename });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast(A.reports.downloaded);
+}
+
+// ================================================================ settings
+
+async function viewSettings(main, _id, live) {
+  const setup = await loadSetup(true);
+  if (!live()) return;
+  setCompanyTitle();
+  const c = setup.company;
+  const name = field(O.settings.companyName, input(c.name, { maxlength: 120 }));
+  const phone = field(O.settings.companyPhone, input(c.phone ? formatPhoneLocal(c.phone) : '', { type: 'tel', inputmode: 'tel', dir: 'ltr', class: 'input input--ltr', maxlength: 20 }),
+    { hint: A.settings.phoneHint });
+  const near = field(A.settings.near, select([1, 2, 3, 4, 5, 7, 10, 15].map((n) => ({ value: n, label: plural(n, A.settings.minutesBefore) })), c.near_alert_minutes),
+    { hint: A.settings.nearHint });
+  const cutoff = field(O.settings.absenceCutoff, select([0, 15, 30, 45, 60, 90, 120, 180, 240].map((n) => ({ value: n, label: n ? plural(n, A.settings.minutesBefore) : A.settings.untilStart })), c.absence_cutoff_minutes),
+    { hint: O.settings.absenceCutoffHint });
+  const save = h('button', { class: 'btn btn--primary', type: 'submit' }, t.common.save);
+  const form = h('form', { class: 'form-grid', novalidate: true }, name.el, phone.el, near.el, cutoff.el,
+    h('div', { class: 'form-actions form-grid__full' }, save));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const n = clean(name.control.value);
+    if (n.length < 2) { name.setError(t.errors.required); return; }
+    const p = clean(phone.control.value);
+    const e164 = p ? normalizeSaudiPhone(p) : null;
+    if (p && !e164) { phone.setError(t.errors.phoneInvalid); return; }
+    act(save, async () => {
+      const r = await api('save_company_settings', { p_company: S.company, p_name: n, p_phone: e164, p_near_alert_minutes: Number(near.control.value),
+        p_absence_cutoff_minutes: Number(cutoff.control.value) });
+      S.companyName = r.name;
+      invalidate();
+      toast(t.common.saved);
+      refresh();
+    });
+  });
+  put(main, 
+    pageHead(O.settings.title),
+    h('div', { class: 'card card--lg' }, h('section', { class: 'form-section' },
+      h('h3', { class: 'form-section__title' }, A.settings.section), h('p', { class: 'form-section__text' }, A.settings.text), form)));
+}
+
+const VIEWS = {
+  overview: viewOverview,
+  trips: viewTrips,
+  students: viewStudents,
+  routes: viewRoutes,
+  buses: viewBuses,
+  staff: viewStaff,
+  schools: viewSchools,
+  calendar: viewCalendar,
+  announcements: viewAnnouncements,
+  reports: viewReports,
+  settings: viewSettings,
+};

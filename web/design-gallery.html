@@ -255,6 +255,11 @@
       <label class="segmented__item"><input type="radio" name="trip" checked><span>الذهاب</span></label>
       <label class="segmented__item"><input type="radio" name="trip"><span>العودة</span></label>
     </div>
+    <p class="g-label">خيار معطّل</p>
+    <div class="segmented" role="radiogroup" aria-label="الرحلة">
+      <label class="segmented__item"><input type="radio" name="trip2" checked><span>الذهاب</span></label>
+      <label class="segmented__item"><input type="radio" name="trip2" disabled><span>العودة</span></label>
+    </div>
     <div class="list-group" style="margin-block-start:16px">
       <h3 class="list-group__header">الإشعارات</h3>
       <ul class="list">
@@ -500,6 +505,8 @@
         <span class="sync-pill sync-pill--offline"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-wifi-off"></use></svg>٣ بانتظار الإرسال</span>
         <span class="sync-pill sync-pill--syncing"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-refresh"></use></svg>جاري المزامنة</span>
         <span class="sync-pill"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg>تمت المزامنة</span>
+        <button class="sync-pill sync-pill--compact" type="button" aria-label="تمت المزامنة"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg></button>
+        <button class="sync-pill sync-pill--compact sync-pill--offline" type="button" aria-label="٣ بانتظار الإرسال"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-wifi-off"></use></svg><span aria-hidden="true">3</span></button>
       </div>
     </div>
   </section>
@@ -557,6 +564,43 @@
     </div>
   </section>
 
+  <!-- ================= Crew ================= -->
+  <section class="g-section">
+    <h2>شاشات الطاقم</h2>
+    <p class="g-desc">أزرار أكبر ليد وحدة عند باب الباص، والزر الأساسي ثابت تحت.</p>
+    <div class="btn-stack">
+      <button class="btn btn--primary btn--xl btn--block"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg><span>ركبت سارة</span></button>
+      <button class="btn btn--secondary btn--lg btn--block"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-qr"></use></svg><span>مسح الرمز</span></button>
+    </div>
+    <p class="g-label">سطر بأيقونة (icon-line)</p>
+    <p class="icon-line text-subhead text-secondary"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-medical"></use></svg><span>عندها حساسية من الفول السوداني. معها إبرة في الشنطة.</span></p>
+    <p class="g-label">شريط علوي بذيل عريض + شريط سفلي ثابت (action-bar)</p>
+    <div class="g-frame">
+      <header class="topbar topbar--compact">
+        <div class="topbar__row topbar__row--wide-trail">
+          <div class="topbar__lead"><a class="topbar__btn topbar__btn--back" href="#" aria-label="رجوع"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chevron-back"></use></svg></a></div>
+          <h1 class="topbar__title">الياسمين ١ · رحلة الصباح</h1>
+          <div class="topbar__trail">
+            <button class="sync-pill sync-pill--compact sync-pill--offline" type="button" aria-label="٢ بانتظار الإرسال"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-wifi-off"></use></svg><span aria-hidden="true">2</span></button>
+            <button class="btn btn--danger btn--sm" type="button"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg><span>طوارئ</span></button>
+          </div>
+        </div>
+      </header>
+      <div class="g-pad">
+        <ul class="list"><li><div class="list-row list-row--tall"><span class="avatar avatar--1">س</span><span class="list-row__body"><span class="list-row__title">سارة العتيبي</span><span class="list-row__subtitle">المحطة ٢ · حي الياسمين</span></span><span class="status status--waiting"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg>بانتظار</span></div></li></ul>
+      </div>
+      <div class="action-bar">
+        <div class="action-bar__inner">
+          <div class="action-bar__row">
+            <button class="btn btn--primary btn--xl"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg><span>ركبت</span></button>
+            <button class="btn btn--secondary btn--xl"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-minus"></use></svg><span>ما ركبت</span></button>
+          </div>
+          <p class="action-bar__note">تقدر تتراجع خلال ١٠ ثواني.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ================= Map ================= -->
   <section class="g-section">
     <h2>شاشة الخريطة</h2>
@@ -579,6 +623,7 @@
           <div style="position:absolute;top:75px;left:264px"><span class="map-marker map-marker--school"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-school"></use></svg></span></div>
           <div style="position:absolute;top:222px;left:59px"><span class="map-marker map-marker--home"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-home"></use></svg></span></div>
         </div>
+        <div class="banner banner--info map-screen__note" role="status"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg><div class="banner__body"><p class="banner__text">ما قدرنا نحمّل الخريطة. حالة الرحلة تتحدث تحت.</p></div></div>
         <div class="map-screen__controls">
           <a class="map-fab" href="#" aria-label="رجوع"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-chevron-back"></use></svg></a>
           <button class="map-fab" aria-label="توسيط الخريطة على الباص"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-locate"></use></svg></button>
@@ -648,6 +693,104 @@
   </section>
 
 </main>
+
+<!-- ================= Owner dashboard (full width: resize to 1280px to see desktop) ================= -->
+<section class="g-wide" id="dashboard" aria-label="لوحة صاحب الشركة — عرض كامل">
+  <div class="page"><h2 class="text-title-2">لوحة صاحب الشركة (عرض كامل)</h2>
+  <p class="text-secondary text-subhead">في الجوال: التبويبات تحت الشريط وتتمرر. من ١٠٢٤ بكسل: التبويبات داخل الشريط العلوي.</p></div>
+
+  <div class="g-dash">
+    <header class="topbar topbar--dash">
+      <div class="topbar__row">
+        <div class="topbar__lead"><a class="topbar__brand" href="#"><img src="assets/logo.svg" alt=""><span class="topbar__brand-text">باصنا</span></a></div>
+        <h1 class="topbar__title">شركة النخبة للنقل</h1>
+        <div class="topbar__trail">
+          <button class="topbar__btn" aria-label="الإشعارات"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-bell"></use></svg></button>
+          <button class="topbar__btn" aria-label="الحساب"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-user"></use></svg></button>
+        </div>
+      </div>
+      <nav class="toptabs" aria-label="أقسام اللوحة">
+        <div class="toptabs__list" role="tablist">
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">الرئيسية</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">الرحلات <span class="toptabs__count">8</span></a>
+          <a class="toptabs__item" role="tab" aria-selected="true" href="#">الطلاب</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">المسارات</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">الباصات</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">الطاقم</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">المدفوعات</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">التقويم</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">الإعلانات</a>
+          <a class="toptabs__item" role="tab" aria-selected="false" href="#">التقارير</a>
+        </div>
+      </nav>
+    </header>
+
+    <div class="container" style="padding-block:16px 48px">
+      <div class="page-head">
+        <div><h2 class="page-head__title">الطلاب</h2><p class="page-head__meta">٣١٢ طالب في ٦ مدارس</p></div>
+        <div class="cluster">
+          <button class="btn btn--secondary btn--sm"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-qr"></use></svg><span>طباعة البطاقات</span></button>
+          <button class="btn btn--primary btn--sm"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-plus"></use></svg><span>إضافة طالب</span></button>
+        </div>
+      </div>
+
+      <div class="filters" role="search">
+        <div class="search"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-search"></use></svg><input class="input input--sm search__input" type="search" placeholder="ابحث باسم الطالب أو الرمز" aria-label="بحث"></div>
+        <div class="filters__group">
+          <select class="select select--sm" aria-label="المدرسة"><option>كل المدارس</option><option>مدارس الأندلس الأهلية</option></select>
+          <select class="select select--sm" aria-label="المسار"><option>كل المسارات</option><option>الياسمين ١</option></select>
+          <select class="select select--sm" aria-label="الحالة"><option>كل الحالات</option><option>نشط</option></select>
+        </div>
+        <span class="filters__count">٤ من ٣١٢</span>
+      </div>
+
+      <div class="table-wrap table-wrap--responsive">
+        <table class="table table--responsive">
+          <thead><tr><th scope="col">الطالب</th><th scope="col">المدرسة</th><th scope="col">المسار</th><th scope="col">الرمز</th><th scope="col" class="num">الرسوم</th><th scope="col"><span class="visually-hidden">إجراءات</span></th></tr></thead>
+          <tbody>
+            <tr><td class="table__primary"><div class="table__cell-user"><span class="avatar avatar--sm avatar--1">س</span>سارة العتيبي</div></td><td data-label="المدرسة">مدارس الأندلس الأهلية</td><td data-label="المسار">الياسمين ١</td><td data-label="الرمز"><span class="ltr num">BS-4821</span></td><td data-label="الرسوم" class="num"><span class="status status--paid"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-check"></use></svg>مدفوع</span></td><td class="table__actions"><button class="btn btn--plain btn--sm">تعديل</button></td></tr>
+            <tr><td class="table__primary"><div class="table__cell-user"><span class="avatar avatar--sm avatar--4">ل</span>لين القحطاني</div></td><td data-label="المدرسة">ابتدائية الرواد</td><td data-label="المسار">النرجس ٢</td><td data-label="الرمز"><span class="ltr num">BS-5307</span></td><td data-label="الرسوم" class="num"><span class="status status--due"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-clock"></use></svg>مستحق</span></td><td class="table__actions"><button class="btn btn--plain btn--sm">تعديل</button></td></tr>
+            <tr><td class="table__primary"><div class="table__cell-user"><span class="avatar avatar--sm avatar--5">ع</span>عبدالله الدوسري</div></td><td data-label="المدرسة">مدارس الأندلس الأهلية</td><td data-label="المسار">الملقا ١</td><td data-label="الرمز"><span class="ltr num">BS-1190</span></td><td data-label="الرسوم" class="num"><span class="status status--overdue"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-alert"></use></svg>متأخر</span></td><td class="table__actions"><button class="btn btn--plain btn--sm">تعديل</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="split" style="margin-block-start:24px">
+        <div class="card card--lg">
+          <div class="form-section">
+            <h3 class="form-section__title">بيانات الطالب</h3>
+            <p class="form-section__text">نحفظ أقل بيانات ممكنة. لا نطلب رقم الهوية.</p>
+            <div class="form-grid">
+              <div class="field"><label class="field__label" for="d-first">الاسم الأول</label><input class="input" id="d-first" value="سارة"></div>
+              <div class="field"><label class="field__label" for="d-last">اسم العائلة</label><input class="input" id="d-last" value="العتيبي"></div>
+              <div class="field"><label class="field__label" for="d-school">المدرسة</label><select class="select" id="d-school"><option>مدارس الأندلس الأهلية</option></select></div>
+              <div class="field"><label class="field__label" for="d-grade">الصف</label><select class="select" id="d-grade"><option>الثالث الابتدائي</option></select></div>
+              <div class="field form-grid__full"><label class="field__label" for="d-med">ملاحظات صحية <span class="field__optional">(اختياري)</span></label><textarea class="textarea" id="d-med">حساسية من الفول السوداني.</textarea><p class="field__hint">يشوفها طاقم رحلتها وأنت فقط، وكل مشاهدة تنسجّل.</p></div>
+              <div class="form-actions form-grid__full"><button class="btn btn--primary">حفظ</button><button class="btn">إلغاء</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="stack">
+          <p class="text-headline">بطاقة الطالب</p>
+          <div class="student-cards">
+            <article class="student-card">
+              <div class="student-card__head"><img class="student-card__logo" src="assets/logo.svg" alt=""><span class="student-card__company">شركة النخبة للنقل</span></div>
+              <div class="student-card__info"><p class="student-card__name">سارة العتيبي</p><p class="student-card__school">مدارس الأندلس الأهلية</p></div>
+              <div class="student-card__foot"><span class="student-card__label">رمز الطالب</span><span class="student-card__code">BS-4821</span></div>
+              <div class="student-card__qr"><svg viewBox="-1 -1 23 23" aria-label="رمز QR (مثال)" role="img" shape-rendering="crispEdges"><rect x="-1" y="-1" width="23" height="23" fill="#fff"/><g fill="#000"><rect x="0" y="0" width="1" height="1"/><rect x="1" y="0" width="1" height="1"/><rect x="2" y="0" width="1" height="1"/><rect x="3" y="0" width="1" height="1"/><rect x="4" y="0" width="1" height="1"/><rect x="5" y="0" width="1" height="1"/><rect x="6" y="0" width="1" height="1"/><rect x="8" y="0" width="1" height="1"/><rect x="9" y="0" width="1" height="1"/><rect x="10" y="0" width="1" height="1"/><rect x="11" y="0" width="1" height="1"/><rect x="12" y="0" width="1" height="1"/><rect x="14" y="0" width="1" height="1"/><rect x="15" y="0" width="1" height="1"/><rect x="16" y="0" width="1" height="1"/><rect x="17" y="0" width="1" height="1"/><rect x="18" y="0" width="1" height="1"/><rect x="19" y="0" width="1" height="1"/><rect x="20" y="0" width="1" height="1"/><rect x="0" y="1" width="1" height="1"/><rect x="6" y="1" width="1" height="1"/><rect x="10" y="1" width="1" height="1"/><rect x="12" y="1" width="1" height="1"/><rect x="14" y="1" width="1" height="1"/><rect x="20" y="1" width="1" height="1"/><rect x="0" y="2" width="1" height="1"/><rect x="2" y="2" width="1" height="1"/><rect x="3" y="2" width="1" height="1"/><rect x="4" y="2" width="1" height="1"/><rect x="6" y="2" width="1" height="1"/><rect x="9" y="2" width="1" height="1"/><rect x="10" y="2" width="1" height="1"/><rect x="12" y="2" width="1" height="1"/><rect x="14" y="2" width="1" height="1"/><rect x="16" y="2" width="1" height="1"/><rect x="17" y="2" width="1" height="1"/><rect x="18" y="2" width="1" height="1"/><rect x="20" y="2" width="1" height="1"/><rect x="0" y="3" width="1" height="1"/><rect x="2" y="3" width="1" height="1"/><rect x="3" y="3" width="1" height="1"/><rect x="4" y="3" width="1" height="1"/><rect x="6" y="3" width="1" height="1"/><rect x="12" y="3" width="1" height="1"/><rect x="14" y="3" width="1" height="1"/><rect x="16" y="3" width="1" height="1"/><rect x="17" y="3" width="1" height="1"/><rect x="18" y="3" width="1" height="1"/><rect x="20" y="3" width="1" height="1"/><rect x="0" y="4" width="1" height="1"/><rect x="2" y="4" width="1" height="1"/><rect x="3" y="4" width="1" height="1"/><rect x="4" y="4" width="1" height="1"/><rect x="6" y="4" width="1" height="1"/><rect x="10" y="4" width="1" height="1"/><rect x="11" y="4" width="1" height="1"/><rect x="12" y="4" width="1" height="1"/><rect x="14" y="4" width="1" height="1"/><rect x="16" y="4" width="1" height="1"/><rect x="17" y="4" width="1" height="1"/><rect x="18" y="4" width="1" height="1"/><rect x="20" y="4" width="1" height="1"/><rect x="0" y="5" width="1" height="1"/><rect x="6" y="5" width="1" height="1"/><rect x="10" y="5" width="1" height="1"/><rect x="14" y="5" width="1" height="1"/><rect x="20" y="5" width="1" height="1"/><rect x="0" y="6" width="1" height="1"/><rect x="1" y="6" width="1" height="1"/><rect x="2" y="6" width="1" height="1"/><rect x="3" y="6" width="1" height="1"/><rect x="4" y="6" width="1" height="1"/><rect x="5" y="6" width="1" height="1"/><rect x="6" y="6" width="1" height="1"/><rect x="8" y="6" width="1" height="1"/><rect x="11" y="6" width="1" height="1"/><rect x="12" y="6" width="1" height="1"/><rect x="14" y="6" width="1" height="1"/><rect x="15" y="6" width="1" height="1"/><rect x="16" y="6" width="1" height="1"/><rect x="17" y="6" width="1" height="1"/><rect x="18" y="6" width="1" height="1"/><rect x="19" y="6" width="1" height="1"/><rect x="20" y="6" width="1" height="1"/><rect x="8" y="7" width="1" height="1"/><rect x="10" y="7" width="1" height="1"/><rect x="0" y="8" width="1" height="1"/><rect x="1" y="8" width="1" height="1"/><rect x="8" y="8" width="1" height="1"/><rect x="10" y="8" width="1" height="1"/><rect x="11" y="8" width="1" height="1"/><rect x="12" y="8" width="1" height="1"/><rect x="13" y="8" width="1" height="1"/><rect x="14" y="8" width="1" height="1"/><rect x="17" y="8" width="1" height="1"/><rect x="0" y="9" width="1" height="1"/><rect x="1" y="9" width="1" height="1"/><rect x="2" y="9" width="1" height="1"/><rect x="3" y="9" width="1" height="1"/><rect x="4" y="9" width="1" height="1"/><rect x="8" y="9" width="1" height="1"/><rect x="11" y="9" width="1" height="1"/><rect x="16" y="9" width="1" height="1"/><rect x="17" y="9" width="1" height="1"/><rect x="19" y="9" width="1" height="1"/><rect x="1" y="10" width="1" height="1"/><rect x="2" y="10" width="1" height="1"/><rect x="5" y="10" width="1" height="1"/><rect x="6" y="10" width="1" height="1"/><rect x="7" y="10" width="1" height="1"/><rect x="10" y="10" width="1" height="1"/><rect x="14" y="10" width="1" height="1"/><rect x="16" y="10" width="1" height="1"/><rect x="17" y="10" width="1" height="1"/><rect x="1" y="11" width="1" height="1"/><rect x="4" y="11" width="1" height="1"/><rect x="5" y="11" width="1" height="1"/><rect x="6" y="11" width="1" height="1"/><rect x="7" y="11" width="1" height="1"/><rect x="9" y="11" width="1" height="1"/><rect x="10" y="11" width="1" height="1"/><rect x="11" y="11" width="1" height="1"/><rect x="13" y="11" width="1" height="1"/><rect x="14" y="11" width="1" height="1"/><rect x="17" y="11" width="1" height="1"/><rect x="1" y="12" width="1" height="1"/><rect x="2" y="12" width="1" height="1"/><rect x="3" y="12" width="1" height="1"/><rect x="4" y="12" width="1" height="1"/><rect x="6" y="12" width="1" height="1"/><rect x="7" y="12" width="1" height="1"/><rect x="10" y="12" width="1" height="1"/><rect x="14" y="12" width="1" height="1"/><rect x="16" y="12" width="1" height="1"/><rect x="17" y="12" width="1" height="1"/><rect x="9" y="13" width="1" height="1"/><rect x="14" y="13" width="1" height="1"/><rect x="18" y="13" width="1" height="1"/><rect x="19" y="13" width="1" height="1"/><rect x="20" y="13" width="1" height="1"/><rect x="0" y="14" width="1" height="1"/><rect x="1" y="14" width="1" height="1"/><rect x="2" y="14" width="1" height="1"/><rect x="3" y="14" width="1" height="1"/><rect x="4" y="14" width="1" height="1"/><rect x="5" y="14" width="1" height="1"/><rect x="6" y="14" width="1" height="1"/><rect x="9" y="14" width="1" height="1"/><rect x="12" y="14" width="1" height="1"/><rect x="14" y="14" width="1" height="1"/><rect x="18" y="14" width="1" height="1"/><rect x="19" y="14" width="1" height="1"/><rect x="0" y="15" width="1" height="1"/><rect x="6" y="15" width="1" height="1"/><rect x="8" y="15" width="1" height="1"/><rect x="11" y="15" width="1" height="1"/><rect x="15" y="15" width="1" height="1"/><rect x="16" y="15" width="1" height="1"/><rect x="17" y="15" width="1" height="1"/><rect x="19" y="15" width="1" height="1"/><rect x="20" y="15" width="1" height="1"/><rect x="0" y="16" width="1" height="1"/><rect x="2" y="16" width="1" height="1"/><rect x="3" y="16" width="1" height="1"/><rect x="4" y="16" width="1" height="1"/><rect x="6" y="16" width="1" height="1"/><rect x="8" y="16" width="1" height="1"/><rect x="9" y="16" width="1" height="1"/><rect x="11" y="16" width="1" height="1"/><rect x="12" y="16" width="1" height="1"/><rect x="16" y="16" width="1" height="1"/><rect x="18" y="16" width="1" height="1"/><rect x="20" y="16" width="1" height="1"/><rect x="0" y="17" width="1" height="1"/><rect x="2" y="17" width="1" height="1"/><rect x="3" y="17" width="1" height="1"/><rect x="4" y="17" width="1" height="1"/><rect x="6" y="17" width="1" height="1"/><rect x="8" y="17" width="1" height="1"/><rect x="9" y="17" width="1" height="1"/><rect x="10" y="17" width="1" height="1"/><rect x="11" y="17" width="1" height="1"/><rect x="12" y="17" width="1" height="1"/><rect x="14" y="17" width="1" height="1"/><rect x="16" y="17" width="1" height="1"/><rect x="17" y="17" width="1" height="1"/><rect x="18" y="17" width="1" height="1"/><rect x="19" y="17" width="1" height="1"/><rect x="20" y="17" width="1" height="1"/><rect x="0" y="18" width="1" height="1"/><rect x="2" y="18" width="1" height="1"/><rect x="3" y="18" width="1" height="1"/><rect x="4" y="18" width="1" height="1"/><rect x="6" y="18" width="1" height="1"/><rect x="10" y="18" width="1" height="1"/><rect x="14" y="18" width="1" height="1"/><rect x="18" y="18" width="1" height="1"/><rect x="19" y="18" width="1" height="1"/><rect x="20" y="18" width="1" height="1"/><rect x="0" y="19" width="1" height="1"/><rect x="6" y="19" width="1" height="1"/><rect x="9" y="19" width="1" height="1"/><rect x="10" y="19" width="1" height="1"/><rect x="11" y="19" width="1" height="1"/><rect x="12" y="19" width="1" height="1"/><rect x="13" y="19" width="1" height="1"/><rect x="14" y="19" width="1" height="1"/><rect x="15" y="19" width="1" height="1"/><rect x="19" y="19" width="1" height="1"/><rect x="0" y="20" width="1" height="1"/><rect x="1" y="20" width="1" height="1"/><rect x="2" y="20" width="1" height="1"/><rect x="3" y="20" width="1" height="1"/><rect x="4" y="20" width="1" height="1"/><rect x="5" y="20" width="1" height="1"/><rect x="6" y="20" width="1" height="1"/><rect x="8" y="20" width="1" height="1"/><rect x="9" y="20" width="1" height="1"/><rect x="10" y="20" width="1" height="1"/><rect x="11" y="20" width="1" height="1"/><rect x="12" y="20" width="1" height="1"/><rect x="13" y="20" width="1" height="1"/><rect x="14" y="20" width="1" height="1"/><rect x="15" y="20" width="1" height="1"/></g></svg></div>
+            </article>
+            <article class="student-card">
+              <div class="student-card__head"><img class="student-card__logo" src="assets/logo.svg" alt=""><span class="student-card__company">شركة النخبة للنقل</span></div>
+              <div class="student-card__info"><p class="student-card__name">عبدالرحمن بن فيصل القحطاني</p><p class="student-card__school">ابتدائية الرواد</p></div>
+              <div class="student-card__foot"><span class="student-card__label">رمز الطالب</span><span class="student-card__code">BS-5307</span></div>
+              <div class="student-card__qr"></div>
+            </article>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
 <script>
   // Gallery only: theme switch
   (function () {

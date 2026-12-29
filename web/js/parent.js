@@ -106,7 +106,8 @@ const minsSince = (iso) => (Date.now() - Date.parse(iso)) / MIN;
 function currentTrip(c, now = Date.now()) {
   const am = c.today.find((d) => d.direction === 'to_school');
   const pm = c.today.find((d) => d.direction === 'to_home');
-  if (pm && (pm.trip_status !== 'planned' || (pm.scheduled_at && now >= Date.parse(pm.scheduled_at) - 30 * MIN))) return pm;
+  if (pm && pm.trip_status !== 'canceled' && (pm.trip_status !== 'planned' || (pm.scheduled_at && now >= Date.parse(pm.scheduled_at) - 30 * MIN))) return pm;
+  if (am && am.trip_status === 'canceled' && pm && pm.trip_status !== 'canceled') return pm;
   if (am && am.trip_status === 'completed' && ['absent', 'expected'].includes(am.child_status) && pm) return pm;
   return am || pm || null;
 }
@@ -150,6 +151,11 @@ export function childStatus(c, live = null) {
   if (cur.child_status === 'absent') {
     const both = am && pm && am.child_status === 'absent' && pm.child_status === 'absent' && cur === am;
     return { headline: fill(H.statusAbsent, { trip: both ? t.common.tripBoth : tripName(cur.direction) }), tone: 'neutral', iconName: 'i-minus' };
+  }
+  // 6b. the company called the trip off (stage 3b)
+  if (cur.trip_status === 'canceled') {
+    const TC = t.added.tripCanceled;
+    return { headline: TC.status, caption: `${tripName(cur.direction)} · ${TC.caption}`, tone: 'neutral', iconName: 'i-calendar' };
   }
   // 7a. the company took the child it could not hand over (F-3)
   if (cur.direction === 'to_home' && cur.child_status === 'dropped' && cur.resolution) {
@@ -459,14 +465,11 @@ async function viewTrack(id) {
 
 function showMapNote(screen) {
   if (screen.querySelector('[data-map-note]')) return;
-  const note = h('div', { class: 'banner banner--info', role: 'status', 'data-map-note': '' },
+  // .map-screen__note floats under the map buttons (design §26)
+  const note = h('div', { class: 'banner banner--info map-screen__note', role: 'status', 'data-map-note': '' },
     icon('i-info'), h('div', { class: 'banner__body' }, h('p', { class: 'banner__text' }, P.track.mapFailed)));
-  // positioned under the floating buttons (CSSOM, allowed by the CSP; no inline style attribute)
-  Object.assign(note.style, {
-    position: 'absolute', insetBlockStart: 'calc(env(safe-area-inset-top, 0px) + 68px)',
-    insetInline: '16px', zIndex: '50', boxShadow: 'var(--shadow-2)',
-  });
-  screen.append(note);
+  const map = screen.querySelector('.map-screen__map');
+  if (map) map.after(note); else screen.append(note);
 }
 
 /** No map: trip not running / ended / absent / location sharing off (ux.md §4.11). */
@@ -639,6 +642,7 @@ function historyItem(r) {
   if (r.child_status === 'absent') { parts.push(H.absent); state = 'muted'; ic = 'i-minus'; }
   else if (r.child_status === 'no_show') { parts.push(H.didNotBoard); state = 'danger'; ic = 'i-alert'; }
   else if (r.child_status === 'boarded') { state = 'current'; ic = 'i-bus'; }
+  else if (r.trip_status === 'canceled') { parts.push(t.added.tripCanceled.status); state = 'muted'; ic = 'i-x'; }
   else if (r.child_status === 'expected' && RUNNING.includes(r.trip_status)) { state = 'current'; ic = 'i-bus'; parts.push(P.home.statusOnTheWay); }
   else if (r.child_status === 'expected') {
     state = 'muted'; ic = 'i-clock';
@@ -872,6 +876,11 @@ function notificationText(n) {
     case 'resolved': {
       const R = t.added.resolved;
       return { icon: 'i-info', title: fill(R.title, { name }), body: fill(R[d.resolution] || R.returned_to_office, { name, time }) };
+    }
+    case 'trip_canceled': {
+      const TC = t.added.tripCanceled;
+      const vars = { trip, name, day: d.day ? formatDate(d.day) : '', reason: d.reason };
+      return { icon: 'i-calendar', title: fill(TC.title, vars), body: fill(d.reason ? TC.bodyReason : TC.body, vars) };
     }
     case 'announcement': return { icon: 'i-megaphone', title: fill(N.announcement.title, { company: n.company_name }), body: d.text || '' };
     default: return null; // payments etc. are not shown until that part exists

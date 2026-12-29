@@ -1459,17 +1459,38 @@ label.list-row:active { background: var(--color-fill); }
 .offline-bar--static { position: static; border-radius: var(--radius-md); }
 
 .sync-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   min-block-size: 30px;
+  min-inline-size: 30px;
   padding-inline: 10px 12px;
+  border: 0;
   border-radius: var(--radius-pill);
   background: var(--color-fill);
   color: var(--color-text-secondary);
   font-size: var(--text-footnote);
   font-weight: var(--weight-medium);
+  white-space: nowrap;
 }
+/* Visual stays 30px; the tap area reaches 44x44 (button or link pills). */
+.sync-pill::before {
+  content: "";
+  position: absolute;
+  inset-block: -7px;
+  inset-inline: min(0px, calc((100% - var(--tap-min)) / 2));
+}
+button.sync-pill,
+a.sync-pill { cursor: pointer; text-decoration: none; }
+button.sync-pill:active,
+a.sync-pill:active { opacity: 0.7; }
+/* Compact: icon only, or icon + count (driver bar next to the emergency button) */
+.sync-pill--compact,
+.sync-pill[data-compact] { padding-inline: 7px; font-variant-numeric: tabular-nums; }
+.sync-pill--compact:has(span),
+.sync-pill[data-compact]:has(span) { padding-inline: 8px 10px; }
 .sync-pill .icon { --icon-size: 16px; }
 .sync-pill--syncing .icon { animation: spin 1.2s linear infinite; }
 .sync-pill--offline { background: var(--color-warning-soft); color: var(--color-on-warning-soft); }
@@ -1698,3 +1719,513 @@ label.list-row:active { background: var(--color-fill); }
   .status__dot,
   .sync-pill--syncing .icon { animation: none; }
 }
+
+/* =========================================================================
+   26. Additions (stage 3): map note, crew sizes, action bar, dashboard,
+       filters, responsive table, form grid, printable student card
+   ========================================================================= */
+
+/* ---------- Map: floating note under the map controls ----------
+   <div class="banner banner--info map-screen__note" role="status">…</div> */
+.map-screen__note {
+  position: absolute;
+  inset-block-start: calc(var(--safe-top) + var(--space-3) + var(--tap-min) + var(--space-3));
+  inset-inline: calc(var(--space-4) + var(--safe-left)) calc(var(--space-4) + var(--safe-right));
+  z-index: var(--z-map-controls);
+  max-inline-size: calc(var(--content-max) - 2 * var(--space-4));
+  margin-inline: auto;
+  box-shadow: var(--shadow-2);
+}
+
+/* ---------- Segmented: disabled items ---------- */
+.segmented__item:has(input:disabled),
+.segmented__item[aria-disabled="true"],
+.segmented[aria-disabled="true"] .segmented__item {
+  cursor: not-allowed;
+}
+.segmented__item input:disabled,
+.segmented__item[aria-disabled="true"] input { cursor: not-allowed; }
+.segmented__item input:disabled + span,
+.segmented__item[aria-disabled="true"] span,
+.segmented[aria-disabled="true"] .segmented__item span {
+  opacity: 0.4;
+}
+.segmented[aria-disabled="true"] { pointer-events: none; }
+
+/* ---------- Bigger buttons for crew (one hand, at the bus door) ---------- */
+.btn--lg {
+  min-block-size: 56px;
+  border-radius: 16px;
+}
+.btn--xl {
+  min-block-size: 64px;
+  padding-inline: var(--space-6);
+  border-radius: 18px;
+  font-size: var(--text-title-3);
+}
+.btn--xl .icon { --icon-size: 26px; }
+
+/* Icon + text line that keeps the icon on the first line of wrapped text */
+.icon-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.icon-line > .icon { --icon-size: 18px; margin-block-start: 0.2em; }
+
+/* Top bar with a wide trail (e.g. sync pill + emergency): title takes the rest */
+.topbar__row--wide-trail { grid-template-columns: auto minmax(0, 1fr) auto; }
+.topbar__row--wide-trail .topbar__title { max-inline-size: none; }
+
+/* ---------- Fixed bottom action bar (crew main action, thumb zone) ----------
+   <body class="has-action-bar">
+   <div class="action-bar"><div class="action-bar__inner">…buttons…</div></div> */
+.action-bar {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: var(--z-bar);
+  padding-block: var(--space-3) calc(var(--space-3) + var(--safe-bottom));
+  padding-inline: calc(var(--gutter) + var(--safe-left)) calc(var(--gutter) + var(--safe-right));
+  background: var(--color-bar-bg);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-block-start: var(--hairline) solid var(--color-border);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .action-bar { background: var(--color-bar-solid); }
+}
+.action-bar__inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-inline-size: var(--content-max);
+  margin-inline: auto;
+}
+.action-bar__row { display: flex; gap: var(--space-2); }
+.action-bar__row > .btn { flex: 1 1 0; }
+.action-bar__row > .btn--icon { flex: none; }
+.action-bar__note {
+  font-size: var(--text-footnote);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+/* Room for the bar: one xl button ≈ 88px. Two buttons: add .has-action-bar--2,
+   or set --action-bar-space from JS (style.setProperty) for other heights. */
+.has-action-bar { --action-bar-space: 96px; }
+.has-action-bar--2 { --action-bar-space: 168px; }
+.has-action-bar .page {
+  padding-block-end: calc(var(--action-bar-space) + var(--safe-bottom) + var(--space-5));
+}
+.has-action-bar .toast-region {
+  inset-block-end: calc(var(--action-bar-space) + var(--safe-bottom) + var(--space-3));
+}
+
+/* =========================================================================
+   Dashboard (company owner, platform owner) — phone first, desktop at 1024+
+   ========================================================================= */
+
+/* Centered content container, also usable inside bars */
+.container {
+  inline-size: 100%;
+  max-inline-size: var(--content-max-wide);
+  margin-inline: auto;
+  padding-inline: calc(var(--gutter) + var(--safe-left)) calc(var(--gutter) + var(--safe-right));
+}
+
+/* Dashboard header: top bar + tabs in one sticky block.
+   Phone: tabs are a second row that scrolls sideways.
+   Desktop (≥1024px): tabs sit inside the bar between the brand and the actions.
+   <header class="topbar topbar--dash">
+     <div class="topbar__row">lead (brand) · title (company) · trail (actions)</div>
+     <nav class="toptabs">…</nav>
+   </header> */
+.topbar--dash { border-block-end-color: var(--color-border); }
+.topbar .toptabs {
+  position: static;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-block-end: 0;
+}
+.topbar--dash .toptabs { border-block-start: var(--hairline) solid var(--color-border); }
+
+.topbar__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--tap-min);
+  padding-inline: var(--space-2);
+  color: var(--color-text);
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.topbar__brand:hover { text-decoration: none; }
+.topbar__brand img { block-size: 30px; inline-size: auto; }
+
+@media (min-width: 1024px) {
+  .topbar--dash {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--space-4);
+    padding-inline: max(var(--gutter), calc((100% - var(--content-max-wide)) / 2 + var(--gutter)));
+  }
+  .topbar--dash .topbar__row { display: contents; }
+  .topbar--dash .topbar__lead { grid-column: 1; grid-row: 1; }
+  .topbar--dash .topbar__title {
+    grid-column: 2;
+    grid-row: 1;
+    max-inline-size: 22ch;
+    text-align: start;
+    font-size: var(--text-subhead);
+    color: var(--color-text-secondary);
+    font-weight: var(--weight-medium);
+  }
+  .topbar--dash .toptabs { grid-column: 3; grid-row: 1; border-block-start: 0; min-inline-size: 0; }
+  .topbar--dash .topbar__trail { grid-column: 4; grid-row: 1; }
+  .topbar--dash .toptabs__list { padding-inline: 0; max-inline-size: none; }
+  .topbar--dash .toptabs__item { min-block-size: var(--topbar-height); }
+}
+
+/* Two-column dashboard content on desktop: main + side */
+.split { display: grid; gap: var(--space-4); }
+@media (min-width: 1024px) {
+  .split { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; }
+  .split--even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Page header inside the dashboard (title + primary action) */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block: var(--space-2) var(--space-4);
+}
+.page-head__title { font-size: var(--text-title-2); font-weight: var(--weight-bold); line-height: var(--leading-snug); }
+.page-head__meta { font-size: var(--text-subhead); color: var(--color-text-secondary); }
+
+/* ---------- Filters bar: search + selects ----------
+   <div class="filters">
+     <div class="search">icon + <input class="input search__input" type="search"></div>
+     <div class="filters__group"><select class="select select--sm">…</select>…</div>
+   </div> */
+.filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-block-end: var(--space-4);
+}
+.filters__group {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-block: 2px;
+}
+.filters__group::-webkit-scrollbar { display: none; }
+.filters__group > .select,
+.filters__group > .btn { flex: none; inline-size: auto; }
+.filters__count { font-size: var(--text-footnote); color: var(--color-text-secondary); }
+
+@media (min-width: 768px) {
+  .filters { flex-direction: row; align-items: center; flex-wrap: wrap; }
+  .filters > .search { flex: 1 1 280px; max-inline-size: 420px; }
+  .filters__count { margin-inline-start: auto; }
+}
+
+.search { position: relative; display: flex; align-items: center; }
+.search > .icon {
+  position: absolute;
+  inset-inline-start: 12px;
+  --icon-size: 20px;
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+}
+.search__input { padding-inline-start: 42px; }
+.search__input::-webkit-search-cancel-button { cursor: pointer; }
+
+/* Compact controls (44px) for filter bars and table toolbars */
+.input--sm,
+.select--sm {
+  min-block-size: var(--tap-min);
+  padding-block: var(--space-2);
+  font-size: var(--text-callout);
+}
+.select--sm { padding-inline-end: 38px; background-position: left 12px center; }
+[dir="ltr"] .select--sm { background-position: right 12px center; }
+
+/* ---------- Responsive table → list on phones ----------
+   <div class="table-wrap table-wrap--responsive"><table class="table table--responsive">
+   Every <td> gets data-label="column name" (shown as a label on phones).
+   Mark the main cell with .table__primary and the actions cell with .table__actions. */
+.table__actions { text-align: end; }
+.table__actions .btn { min-block-size: 36px; }
+.table__actions .btn::before { content: ""; position: absolute; inset: -4px 0; }
+
+@media (max-width: 767.98px) {
+  .table-wrap--responsive {
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+  }
+  .table--responsive { min-inline-size: 0; }
+  .table--responsive caption { padding-inline: var(--space-4); padding-block-start: 0; }
+  .table--responsive thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .table--responsive,
+  .table--responsive tbody,
+  .table--responsive tr,
+  .table--responsive td { display: block; inline-size: 100%; }
+  .table--responsive tbody { display: flex; flex-direction: column; gap: var(--space-3); }
+  .table--responsive tr {
+    padding: var(--space-2) var(--space-4);
+    background: var(--color-card);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-1);
+  }
+  .table--responsive tbody tr:hover td { background: transparent; }
+  .table--responsive td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-block-size: 44px;
+    padding: var(--space-2) 0;
+    white-space: normal;
+    text-align: end;
+    border-block-end: var(--hairline) solid var(--color-border);
+  }
+  .table--responsive tbody tr td:last-child { border-block-end: 0; }
+  .table--responsive td::before {
+    content: attr(data-label);
+    flex: none;
+    font-size: var(--text-subhead);
+    font-weight: var(--weight-regular);
+    color: var(--color-text-secondary);
+    text-align: start;
+  }
+  .table--responsive td.num { text-align: end; }
+  /* Main cell becomes the card title, without a label */
+  .table--responsive td.table__primary {
+    font-size: var(--text-headline);
+    justify-content: flex-start;
+    text-align: start;
+  }
+  .table--responsive td.table__primary::before,
+  .table--responsive td.table__actions::before,
+  .table--responsive td:not([data-label])::before { content: none; }
+  .table--responsive td.table__actions { justify-content: flex-end; gap: var(--space-2); }
+}
+
+/* ---------- Form layout: one column on phones, two on wide screens ----------
+   <form class="form-grid">
+     <div class="field">…</div> <div class="field">…</div>
+     <div class="field form-grid__full">…</div>
+     <div class="form-actions form-grid__full">…</div>
+   </form> */
+.form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4) var(--space-5);
+}
+@media (min-width: 768px) {
+  .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid__full { grid-column: 1 / -1; }
+}
+
+.form-section + .form-section { margin-block-start: var(--space-6); }
+.form-section__title {
+  font-size: var(--text-headline);
+  font-weight: var(--weight-semibold);
+  margin-block-end: var(--space-1);
+}
+.form-section__text {
+  font-size: var(--text-subhead);
+  color: var(--color-text-secondary);
+  margin-block-end: var(--space-4);
+}
+
+.form-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+}
+@media (min-width: 768px) {
+  /* Primary first in the DOM → appears on the start side (right) */
+  .form-actions { flex-direction: row; justify-content: flex-start; }
+  .form-actions > .btn { min-inline-size: 140px; }
+}
+
+/* ---------- Printable student card (ID-1 size: 85.6 × 54 mm) ----------
+   Always printed on white: fixed light colours in both themes. */
+.student-card {
+  --sc-ink: #1D1D1F;
+  --sc-muted: #5A5A5F;
+  --sc-blue: #0058B0;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    "head head"
+    "info qr"
+    "foot qr";
+  column-gap: 3mm;
+  inline-size: 85.6mm;
+  block-size: 54mm;
+  padding: 3.5mm 4mm;
+  border-radius: 3.2mm;
+  background: #FFFFFF;
+  color: var(--sc-ink);
+  border: 0.3mm solid #D1D1D6;
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+  font-family: var(--font-sans);
+  line-height: 1.35;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+  break-inside: avoid;
+}
+.student-card__head {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  gap: 2mm;
+  padding-block-end: 2mm;
+  margin-block-end: 2mm;
+  border-block-end: 0.3mm solid #E5E5EA;
+}
+.student-card__logo { block-size: 6mm; inline-size: auto; flex: none; }
+.student-card__company {
+  font-size: 2.9mm;
+  font-weight: var(--weight-bold);
+  color: var(--sc-blue);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.student-card__info { grid-area: info; min-inline-size: 0; align-self: center; }
+.student-card__name {
+  font-size: 4.4mm;
+  font-weight: var(--weight-bold);
+  line-height: 1.25;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.student-card__school {
+  margin-block-start: 0.8mm;
+  font-size: 2.9mm;
+  color: var(--sc-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.student-card__foot {
+  grid-area: foot;
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3mm;
+}
+.student-card__label { font-size: 2.3mm; color: var(--sc-muted); }
+.student-card__code {
+  align-self: flex-start; /* sits on the start (right) side under its label */
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: start;
+  font-family: var(--font-mono);
+  font-size: 3.6mm;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.4mm;
+  color: var(--sc-ink);
+}
+/* QR slot: put an <img>, <svg> or <canvas> inside. Black on white, keep the quiet zone. */
+.student-card__qr {
+  grid-area: qr;
+  align-self: end;
+  display: grid;
+  place-items: center;
+  inline-size: 26mm;
+  block-size: 26mm;
+  padding: 1.2mm;
+  border-radius: 1.5mm;
+  background: #FFFFFF;
+  border: 0.3mm solid #E5E5EA;
+}
+.student-card__qr > img,
+.student-card__qr > svg,
+.student-card__qr > canvas { inline-size: 100%; block-size: 100%; image-rendering: pixelated; }
+.student-card__qr:empty { border-style: dashed; border-color: #AEAEB2; }
+
+/* Screen sheet of cards (preview) */
+.student-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 85.6mm);
+  gap: var(--space-4);
+  justify-content: center;
+}
+
+/* Elements that should never print */
+@media print {
+  @page { size: A4; margin: 8mm; }
+
+  :root { color-scheme: light; }
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+  .topbar,
+  .tabbar,
+  .toptabs,
+  .action-bar,
+  .toast-region,
+  .offline-bar,
+  .filters,
+  .no-print,
+  .btn,
+  .emergency,
+  .map-screen__controls { display: none !important; }
+
+  .page { max-inline-size: none; padding: 0; }
+  .card,
+  .list,
+  .stat,
+  .table-wrap { box-shadow: none; border: 0.3mm solid #D1D1D6; }
+
+  /* Cards: 2 columns × 5 rows per A4 page, with a gap to cut along */
+  .student-cards {
+    grid-template-columns: repeat(2, 85.6mm);
+    gap: 2mm 8mm;
+    justify-content: center;
+  }
+  .student-card {
+    box-shadow: none;
+    border: 0.25mm dashed #8E8E93; /* cut line */
+  }
+  /* Print only the cards: put <div class="student-cards print-sheet"> as a direct
+     child of <body> and add .print-only-cards to <body> while printing. */
+  .print-only-cards > :not(.print-sheet) { display: none !important; }
+  .print-only-cards > .print-sheet { display: grid !important; }
+}
+.print-only { display: none; }
+@media print { .print-only { display: block; } }
+/* A print sheet built only for printing can stay hidden on screen */
+.print-sheet.print-only { display: none; }
+@media print { .print-sheet.print-only { display: grid; } }
+
+.topbar__brand-text { display: none; }
+@media (min-width: 1024px) { .topbar__brand-text { display: inline; } }

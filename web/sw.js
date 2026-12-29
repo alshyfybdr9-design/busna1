@@ -3,7 +3,7 @@
 // cross-origin requests and non-GET requests are not touched at all (docs/security.md R-92).
 // Strategy: network first (always fresh when online), cached shell when offline.
 
-const VERSION = 'busna-shell-v3';
+const VERSION = 'busna-shell-v4';
 
 const SHELL = [
   './',
@@ -22,6 +22,8 @@ const SHELL = [
   'js/map.js',
   'js/crew.js',
   'js/queue.js',
+  'js/owner.js',
+  'js/qr.js',
   'vendor/supabase.js',
   'vendor/leaflet/leaflet.js',
   'vendor/leaflet/leaflet.css',
@@ -67,7 +69,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;          // Supabase, tiles, Tap: never
   const path = relativePath(url);
   if (path === null || !CACHEABLE.test(path)) return;
-  if (path === 'js/demo.js') return;                         // dev-only, never stored
+  if (path === 'js/demo.js' || path === 'js/demo-owner.js') return; // dev-only, never stored
 
   event.respondWith((async () => {
     const cache = await caches.open(VERSION);

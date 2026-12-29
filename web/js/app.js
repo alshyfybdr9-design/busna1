@@ -1,6 +1,6 @@
 // App shell: hash router, sign-in (Saudi phone + OTP), role-based home.
-// Parent screens live in parent.js (stage 2). Crew, company and platform homes are still
-// placeholders. All text comes from copy.js (UX). Data is only ever inserted with textContent (R-90).
+// Parent screens live in parent.js (stage 2), crew screens in crew.js (stage 3a), the company
+// dashboard in owner.js (stage 3b). The platform home is still a placeholder. All text comes from copy.js (UX). Data is only ever inserted with textContent (R-90).
 import { t, fill, seconds } from './copy.js';
 import { h, clear, normalizeDigits, digitsOnly, normalizeSaudiPhone, formatPhoneLocal } from './util.js';
 import { getBackend, clearLocalAppData, ApiError } from './supabase.js';
@@ -10,6 +10,7 @@ import {
 } from './ui.js';
 import { initParent, routeParent, leaveScreen, applyTheme, resetParentCache } from './parent.js';
 import { initCrew, routeCrew, leaveCrew, resetCrew } from './crew.js';
+import { initOwner, routeOwner, leaveOwner, resetOwner } from './owner.js';
 
 const ROLE_KEY = 'busna.role';
 
@@ -233,7 +234,7 @@ function viewRolePicker(homes) {
       listGroup({ rows }))));
 }
 
-/** Placeholder for the company / platform homes until their screens are built. */
+/** Placeholder for the platform home until its screens are built. */
 async function viewRoleHome(home) {
   if (!state.session) {
     try { await loadSession(); } catch (ex) { renderError(ex, () => viewRoleHome(home)); return; }
@@ -261,6 +262,7 @@ async function doSignOut() {
   try { await state.backend.signOut(); } finally {
     clearLocalAppData();
     resetParentCache();
+    resetOwner();
     state.session = null;
     toast(t.auth.signedOut);
     location.hash = '#/signin';
@@ -285,19 +287,20 @@ const ROUTES = {
   '/otp': viewOtp,
   '/home': viewHome,
   '/switch-role': () => { localStorage.removeItem(ROLE_KEY); viewRolePicker(homesOf(state.session || {})); },
-  '/company': () => viewRoleHome('company'),
   '/platform': () => viewRoleHome('platform'),
 };
 
 async function route() {
   leaveScreen();
   leaveCrew();
+  leaveOwner();
   const path = (location.hash.replace(/^#/, '').split('?')[0]) || '/home';
   const signedIn = !!(await state.backend.getSession());
   if (!signedIn && !PUBLIC_ROUTES.has(path)) { location.hash = '#/signin'; return; }
   if (signedIn && PUBLIC_ROUTES.has(path)) { location.hash = '#/home'; return; }
   if (await routeParent(path)) return;
   if (await routeCrew(path)) return;
+  if (await routeOwner(path)) return;
   (ROUTES[path] || viewHome)();
 }
 
@@ -311,7 +314,7 @@ async function start() {
     return;
   }
   state.backend.onAuthChange((event) => {
-    if (event === 'SIGNED_OUT') { state.session = null; resetParentCache(); }
+    if (event === 'SIGNED_OUT') { state.session = null; resetParentCache(); resetOwner(); }
   });
   const screenCtx = {
     backend: state.backend,
@@ -323,6 +326,7 @@ async function start() {
   };
   initParent(screenCtx);
   initCrew(screenCtx);
+  initOwner(screenCtx);
   window.addEventListener('hashchange', route);
   route();
 

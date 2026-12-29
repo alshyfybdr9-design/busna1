@@ -514,7 +514,7 @@ In a two-button row, put the primary on the **start side (right)**, by placing i
 ```
 
 - `.offline-bar` sticks under the top bar. Insert it right after `<header class="topbar">`.
-- The driver and attendant screens show a `.sync-pill` in `.topbar__trail`.
+- The driver and attendant screens show a `.sync-pill` in `.topbar__trail`. Use a `<button>`; the hit area is 44×44 (see "Additions for stage 3").
 
 ### Dialogs
 
@@ -582,6 +582,181 @@ In a two-button row, put the primary on the **start side (right)**, by placing i
 - `.kv`: a `<dl>` of key/value pairs inside a card (trip details).
 - `.logo` (40px high) and `.logo--lg` (72px) are for `<img src="assets/logo.svg">` or `logo-lockup.svg`.
 
+### Additions for stage 3 (crew follow-ups and owner dashboard)
+
+All earlier class names still work. Everything below is in `components.css` section 26 and shown in the gallery: the crew section, the map note, the sync pills, and the full-width dashboard at the end of the page.
+
+#### Map note: `.map-screen__note`
+
+```html
+<div class="banner banner--info map-screen__note" role="status">
+  <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#i-info"></use></svg>
+  <div class="banner__body"><p class="banner__text">ما قدرنا نحمّل الخريطة…</p></div>
+</div>
+```
+
+- Put it inside `.map-screen`, after `.map-screen__map`. It floats under the map controls, respects the safe area, and has a shadow.
+- This replaces the JS positioning (`Object.assign(note.style, …)` in `parent.js`).
+
+#### Segmented: disabled option
+
+- Disable one option with `<input type="radio" disabled>` inside `.segmented__item`, or with `aria-disabled="true"` on the `.segmented__item`.
+- Disable the whole control with `aria-disabled="true"` on `.segmented`.
+- Disabled options are drawn at 40% opacity with a not-allowed cursor.
+
+#### Crew sizes
+
+| Class | Height | Use |
+|---|---|---|
+| `.btn--lg` | 56px | Crew secondary actions (ux.md: 56px) |
+| `.btn--xl` | 64px, title-3 text, 26px icon | Crew main action at the bus door, e.g. «ركبت» |
+
+```html
+<button class="btn btn--primary btn--xl btn--block">…i-check… <span>ركبت سارة</span></button>
+```
+
+- These replace the `big(el, px)` CSSOM helper in `crew.js`.
+- `.icon-line` is a line of text that starts with a small icon, which stays on the first line when the text wraps:
+
+```html
+<p class="icon-line text-subhead text-secondary"><svg class="icon">…i-medical…</svg><span>…</span></p>
+```
+
+- `.topbar__row--wide-trail` lets the title take the space left over when the trail is wide (sync pill plus emergency). It replaces `row.style.gridTemplateColumns`.
+
+#### Fixed bottom action bar: `.action-bar`
+
+```html
+<body class="has-action-bar">              <!-- .has-action-bar--2 when the bar holds two stacked rows -->
+…
+<div class="action-bar">
+  <div class="action-bar__inner">          <!-- centred, max 640px, vertical gap 8px -->
+    <div class="action-bar__row">          <!-- optional: side-by-side buttons; primary first = right -->
+      <button class="btn btn--primary btn--xl">ركبت</button>
+      <button class="btn btn--secondary btn--xl">ما ركبت</button>
+    </div>
+    <p class="action-bar__note">تقدر تتراجع خلال ١٠ ثواني.</p>
+  </div>
+</div>
+```
+
+- The bar is fixed to the bottom and translucent with blur. It respects the safe areas, including the home indicator.
+- `.has-action-bar` pads `.page` and lifts `.toast-region` above the bar. This replaces `bottomBar()`'s inline styles and `liftToasts()`.
+- Height: the default is `--action-bar-space` of 96px. Use `.has-action-bar--2` for 168px. For any other height, set the property from JS: `document.body.style.setProperty('--action-bar-space', '…px')`.
+
+#### Sync pill: 44px tap target
+
+- The visual stays 30px high. A transparent `::before` extends the hit area to at least 44×44 (measured at 44×44).
+- Use a `<button class="sync-pill">`.
+- `.sync-pill--compact` (or the existing `data-compact` attribute) shows the icon only, or the icon plus a count: `…icon…<span aria-hidden="true">3</span>`. Keep the full state in `aria-label`.
+- `white-space: nowrap` is now built in, so the JS `pill.style.whiteSpace` can be dropped.
+
+#### Owner dashboard (phone first, desktop from 1024px)
+
+**Header: top bar plus tabs in one sticky block.**
+
+```html
+<header class="topbar topbar--dash">
+  <div class="topbar__row">
+    <div class="topbar__lead"><a class="topbar__brand" href="#/owner"><img src="assets/logo.svg" alt=""><span class="topbar__brand-text">باصنا</span></a></div>
+    <h1 class="topbar__title">شركة النخبة للنقل</h1>
+    <div class="topbar__trail">…icon buttons…</div>
+  </div>
+  <nav class="toptabs" aria-label="أقسام اللوحة"><div class="toptabs__list" role="tablist">…</div></nav>
+</header>
+<main class="container">…</main>          <!-- or .page.page--wide -->
+```
+
+- Phone: the tabs are a second row that scrolls sideways.
+- From 1024px, a single row: brand, then company name, then tabs, then actions. The content is centred at a maximum of 1200px.
+- `.topbar__brand-text` shows only on desktop.
+
+**Layout:**
+- `.container` is the centred content column (max 1200px, gutters and safe areas).
+- `.page-head` holds the page title and the main actions: `.page-head__title` and `.page-head__meta`. Put the actions in a `.cluster` with `.btn--sm`.
+- `.split` is one column on phones and 2fr/1fr from 1024px. `.split--even` makes it 1fr/1fr.
+
+**Filters bar:**
+
+```html
+<div class="filters" role="search">
+  <div class="search"><svg class="icon">…i-search…</svg><input class="input input--sm search__input" type="search" aria-label="بحث"></div>
+  <div class="filters__group">
+    <select class="select select--sm" aria-label="المدرسة">…</select>
+    <select class="select select--sm" aria-label="المسار">…</select>
+  </div>
+  <span class="filters__count">٤ من ٣١٢</span>
+</div>
+```
+
+- Phone: search takes the full width, and the selects sit in a row that scrolls sideways.
+- From 768px, everything is on one row and the count sits at the end.
+- `.input--sm` and `.select--sm` are 44px high.
+
+**Responsive table (cards on phones):**
+
+```html
+<div class="table-wrap table-wrap--responsive">
+  <table class="table table--responsive">
+    <thead>…</thead>
+    <tbody><tr>
+      <td class="table__primary"><div class="table__cell-user"><span class="avatar avatar--sm avatar--1">س</span>سارة العتيبي</div></td>
+      <td data-label="المدرسة">مدارس الأندلس الأهلية</td>
+      <td data-label="الرمز"><span class="ltr num">BS-4821</span></td>
+      <td class="table__actions"><button class="btn btn--plain btn--sm">تعديل</button></td>
+    </tr></tbody>
+  </table>
+</div>
+```
+
+- Below 768px, each row becomes a card. The `.table__primary` cell becomes the card title, every other cell becomes "label … value" using `data-label`, and `.table__actions` sits at the end.
+- Every non-primary, non-action `<td>` needs a `data-label`.
+- From 768px it is a normal table.
+
+**Two-column form:**
+
+```html
+<div class="card card--lg">
+  <section class="form-section">
+    <h3 class="form-section__title">بيانات الطالب</h3><p class="form-section__text">…</p>
+    <div class="form-grid">
+      <div class="field">…</div><div class="field">…</div>
+      <div class="field form-grid__full">…textarea…</div>
+      <div class="form-actions form-grid__full"><button class="btn btn--primary">حفظ</button><button class="btn">إلغاء</button></div>
+    </div>
+  </section>
+</div>
+```
+
+- One column on phones, two from 768px. `.form-grid__full` spans both columns.
+- `.form-actions` stacks full-width buttons on phones. On wide screens it is a row with the primary button first (right).
+
+#### Printable student card: `.student-card`
+
+```html
+<div class="student-cards">                <!-- screen preview grid, real size -->
+  <article class="student-card">
+    <div class="student-card__head"><img class="student-card__logo" src="assets/logo.svg" alt=""><span class="student-card__company">شركة النخبة للنقل</span></div>
+    <div class="student-card__info"><p class="student-card__name">سارة العتيبي</p><p class="student-card__school">مدارس الأندلس الأهلية</p></div>
+    <div class="student-card__foot"><span class="student-card__label">رمز الطالب</span><span class="student-card__code">BS-4821</span></div>
+    <div class="student-card__qr"><!-- <img>/<svg>/<canvas> QR, black on white --></div>
+  </article>
+</div>
+```
+
+- The card is ID-1 size: 85.6 × 54 mm with a 3.2mm radius. Layout:
+  - Name and school are on the start side (right). Long names clamp to 2 lines.
+  - The QR slot (26mm) is on the end side.
+  - The code is LTR monospace.
+- It always uses light paper colours, even in dark mode. An empty QR slot shows a dashed placeholder.
+- **Print:** `@page A4, 8mm margins`. `.student-cards` prints as a grid of 2 columns × 5 rows, **10 cards per A4 page** (verified with a Chromium PDF). Each card has a dashed cut line and won't split across pages. When printing, the top bar, tab bar, tabs, action bar, toasts, filters, buttons and `.no-print` are hidden.
+- To print only the cards:
+  1. Append `<div class="student-cards print-sheet print-only">…cards…</div>` as a **direct child of `<body>`**. It stays hidden on screen.
+  2. Add `.print-only-cards` to `<body>`.
+  3. Call `window.print()`.
+  4. Remove both on `afterprint`.
+- `.print-only` means print-only content. `.no-print` means content that is never printed.
+
 ---
 
 ## 5. Logo and app icons (`web/assets/`)
@@ -627,6 +802,15 @@ To regenerate the PNGs after the official logo arrives, render `app-icon.svg` wi
    - OTP focus and paste handling,
    - toast `.is-leaving`.
 6. `web/design-gallery.html` is for review only. It uses one small inline `<script>` (theme switch) and inline `style` attributes. Leave it out of production, or out of the strict CSP.
+7. Stage 3: replace these inline CSSOM styles with classes:
+   - `showMapNote` → `.map-screen__note`
+   - `big()` → `.btn--lg` / `.btn--xl`
+   - `bottomBar()` → `.action-bar` + `.has-action-bar`
+   - `liftToasts()` → `.has-action-bar`
+   - `iconLine()` → `.icon-line`
+   - `crewTopbar` grid → `.topbar__row--wide-trail`
+   - `syncPill` `whiteSpace` → built in
+   For the owner dashboard, use `.topbar--dash`, `.container`, `.page-head`, `.filters`, `.table--responsive` (with `data-label`), `.form-grid`, and `.student-card` with the print-sheet flow.
 
 **UX team**
 - Please confirm the status labels in the mapping table (بانتظار الباص، في الباص، وصل، غائب، ما ركب، مجدولة، جارية، انتهت، متأخرة، ملغاة، مدفوع، مستحق، متأخر) in `copy.js`.

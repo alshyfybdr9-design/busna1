@@ -110,3 +110,9 @@ revoke all on function vault.create_secret(text, text, text) from public;
 insert into vault.secrets(name, secret, description)
 values ('medical_key', 'local-dev-placeholder-not-a-real-key', 'LOCAL DEV ONLY')
 on conflict (name) do nothing;
+
+-- DEV PLACEHOLDER key for the invite-code HMAC (F-7, local tests only). On Supabase the owner
+-- creates the real one himself:  select vault.create_secret('<random 32+ bytes>', 'invite_key');
+insert into vault.secrets(name, secret, description)
+values ('invite_key', 'local-dev-invite-placeholder-key', 'LOCAL DEV ONLY')
+on conflict (name) do nothing;

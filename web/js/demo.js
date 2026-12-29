@@ -9,11 +9,14 @@
 // Sign in with any valid Saudi mobile; the OTP is any 6 digits. The number picks the role
 // (same numbers as scripts/seed-demo.sql):
 //   0500000105 parent with two children (one on a running trip, one already at school)
-//   0500000101 owner · 0500000001 platform owner
+//   0500000101 company owner (dashboard: 2 schools, 3 routes, ~40 students, a running and a blocked
+//              trip) · 0500000111 company staff (same company) · 0500000001 platform owner
 //   0500000102 driver: a running way-home trip (some children handed over, one on board, one absent)
 //              and a to-school trip later today · 0500000104 attendant on the same running trip
 //   any other number = new parent (name → consent → link with code 12345678)
 // =============================================================================
+
+import { buildOwnerWorld, ownerRpcs } from './demo-owner.js';
 
 const KEY = 'busna.demo.session';
 const MIN = 60_000;
@@ -45,6 +48,7 @@ const uid = () => `demo-${Math.random().toString(36).slice(2, 10)}`;
 
 const PEOPLE = {
   '+966500000101': { home: 'company', memberships: [{ company_id: COMPANY.id, company_name: COMPANY.name, role: 'owner', full_name: 'فهد القحطاني' }] },
+  '+966500000111': { home: 'company', memberships: [{ company_id: COMPANY.id, company_name: COMPANY.name, role: 'staff', full_name: 'ريم العنزي' }] },
   '+966500000102': { home: 'crew', memberships: [{ company_id: COMPANY.id, company_name: COMPANY.name, role: 'driver', full_name: 'سالم الدوسري' }] },
   '+966500000104': { home: 'crew', memberships: [{ company_id: COMPANY.id, company_name: COMPANY.name, role: 'attendant', full_name: 'نورة السبيعي' }] },
   '+966500000001': { home: 'platform', is_platform_admin: true },
@@ -258,6 +262,7 @@ export function createDemoBackend(ApiError) {
   document.documentElement.dataset.demo = '1';
   const listeners = new Set();
   let world = null;
+  let ownerWorld = null;
 
   const read = () => {
     try { return JSON.parse(sessionStorage.getItem(KEY)); } catch { return null; }
@@ -591,12 +596,34 @@ export function createDemoBackend(ApiError) {
       return { ok: true, near_notified: 0 };
     },
     student_medical({ p_student }) {
+      const mem = PEOPLE[read().phone]?.memberships?.[0];
+      if (mem && ['owner', 'staff'].includes(mem.role)) {
+        const s = OW().students.find((x) => x.id === p_student);
+        if (!s || mem.role !== 'owner') return { allowed: false };
+        OW().medicalLog.unshift({ viewed_at: new Date().toISOString(), student_id: s.id, viewer: mem.full_name, role: 'owner', allowed: true });
+        return { allowed: true, student_id: s.id, has_notes: !!s.medical, notes: s.medical };
+      }
       const known = Object.values(CW().trips).some((tr) => tr.students.some((x) => x.student_id === p_student));
       if (!known) return { allowed: false };
       const notes = CW().medical[p_student] || null;
       return { allowed: true, student_id: p_student, has_notes: !!notes, notes };
     },
   };
+
+  // company owner / staff dashboard (demo-owner.js)
+  const OW = () => { if (!ownerWorld) ownerWorld = buildOwnerWorld(COMPANY); return ownerWorld; };
+  const meOwner = () => {
+    const s = read();
+    const m = PEOPLE[s.phone]?.memberships?.find((x) => ['owner', 'staff'].includes(x.role));
+    if (!m) fail('not_found');
+    return { user_id: s.phone === '+966500000101' ? 'demo-0101' : 'demo-u-reem', role: m.role, full_name: m.full_name };
+  };
+  const owner = ownerRpcs({ W: () => { meOwner(); return OW(); }, fail, me: meOwner });
+  for (const [name, fn] of Object.entries(owner)) {
+    const crewFn = rpcs[name];
+    // ack_alert etc. exist only for the company; keep any crew/parent version for other people
+    rpcs[name] = crewFn ? (args) => (PEOPLE[read().phone]?.home === 'company' ? fn(args) : crewFn(args)) : fn;
+  }
 
   return {
     mode: 'demo',
@@ -613,6 +640,7 @@ export function createDemoBackend(ApiError) {
       const session = { user_id: 'demo-' + phoneE164.slice(-4), phone: phoneE164, demo: true };
       sessionStorage.setItem(KEY, JSON.stringify(session));
       world = null;
+      ownerWorld = null;
       emit('SIGNED_IN', session);
       return session;
     },
