@@ -9,6 +9,7 @@ test('track_child: own child only, only while the trip runs, never across compan
   // trip not started yet
   assert.deepEqual(await db.rpc(IDS.parentA1, 'track_child', { p_student: IDS.sara }), { active: false });
 
+  await db.rpc(IDS.parentA1, 'report_absence', { p_student: IDS.omar, p_day: (await db.admin('select app.today_riyadh()::text d'))[0].d, p_direction: 'both' });
   await db.rpc(IDS.driverA, 'start_trip', { p_trip: trip });
   await db.rpc(IDS.driverA, 'push_position', { p_trip: trip, p_lat: 24.74, p_lng: 46.70, p_speed_kmh: 25 });
 
@@ -29,8 +30,7 @@ test('track_child: own child only, only while the trip runs, never across compan
   // the table itself is not readable by parents
   assert.equal((await db.as(IDS.parentA1, 'select count(*)::int n from public.bus_positions'))[0].n, 0);
 
-  // child absent today -> no tracking for that child even while the trip runs
-  await db.rpc(IDS.parentA1, 'report_absence', { p_student: IDS.omar, p_day: (await db.admin('select app.today_riyadh()::text d'))[0].d, p_direction: 'both' });
+  // child absent today (reported before the trip) -> no tracking for that child even while the trip runs
   assert.deepEqual(await db.rpc(IDS.parentA1, 'track_child', { p_student: IDS.omar }), { active: false });
 
   // after the trip ends: nothing

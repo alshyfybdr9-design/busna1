@@ -3,7 +3,7 @@
 // cross-origin requests and non-GET requests are not touched at all (docs/security.md R-92).
 // Strategy: network first (always fresh when online), cached shell when offline.
 
-const VERSION = 'busna-shell-v1';
+const VERSION = 'busna-shell-v2';
 
 const SHELL = [
   './',
@@ -17,7 +17,12 @@ const SHELL = [
   'js/copy.js',
   'js/util.js',
   'js/supabase.js',
+  'js/ui.js',
+  'js/parent.js',
+  'js/map.js',
   'vendor/supabase.js',
+  'vendor/leaflet/leaflet.js',
+  'vendor/leaflet/leaflet.css',
   'assets/logo.svg',
   'assets/logo-lockup.svg',
   'assets/app-icon.svg',
@@ -29,7 +34,7 @@ const SHELL = [
 ];
 
 // Only these same-origin paths are ever stored (relative to the SW scope).
-const CACHEABLE = /^(index\.html|manifest\.webmanifest|config\.js|(css|js|assets|vendor)\/[\w.-]+)?$/;
+const CACHEABLE = /^(index\.html|manifest\.webmanifest|config\.js|(css|js|assets)\/[\w.-]+|vendor\/([\w-]+\/)?[\w.-]+)?$/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {

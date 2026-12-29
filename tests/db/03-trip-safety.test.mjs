@@ -135,34 +135,61 @@ test('sync_trip_events is idempotent and re-checks every event', () => withDb(as
   const trip = await db.tripId(IDS.routeA1, 'to_school');
   const tripB = await db.tripId(IDS.routeB1, 'to_school');
   const now = Date.now();
-  const events = [
+  // the driver's device queues start + positions, the attendant's device queues boarding
+  const driverEvents = [
     { client_event_id: randomUUID(), trip_id: trip, kind: 'start', client_ts: new Date(now - 60_000).toISOString() },
-    { client_event_id: randomUUID(), trip_id: trip, kind: 'board', client_ts: new Date(now - 50_000).toISOString(), payload: { code: '100001' } },
     { client_event_id: randomUUID(), trip_id: trip, kind: 'position', client_ts: new Date(now - 45_000).toISOString(), payload: { lat: 24.72, lng: 46.68 } },
+  ];
+  const events = [
+    { client_event_id: randomUUID(), trip_id: trip, kind: 'board', client_ts: new Date(now - 50_000).toISOString(), payload: { code: '100001' } },
     { client_event_id: randomUUID(), trip_id: tripB, kind: 'board', client_ts: new Date(now - 40_000).toISOString(), payload: { student_id: IDS.yousef } },
     { client_event_id: randomUUID(), trip_id: trip, kind: 'board', client_ts: new Date(now + 3_600_000).toISOString(), payload: { student_id: IDS.omar } },
   ];
+  const d = await db.rpc(IDS.driverA, 'sync_trip_events', { p_events: driverEvents });
+  assert.deepEqual(d.map((x) => x.ok), [true, true]);
   const first = await db.rpc(IDS.attendantA, 'sync_trip_events', { p_events: events });
-  assert.equal(first[0].ok, true);
-  assert.equal(first[1].status, 'boarded');
-  assert.equal(first[2].ok, true);
-  assert.deepEqual([first[3].ok, first[3].error], [false, 'not_found']);       // other company's trip
-  assert.deepEqual([first[4].ok, first[4].error], [false, 'invalid_time']);    // future timestamp
+  assert.equal(first[0].status, 'boarded');
+  assert.deepEqual([first[1].ok, first[1].error], [false, 'not_found']);       // other company's trip
+  assert.deepEqual([first[2].ok, first[2].error], [false, 'invalid_time']);    // future timestamp
 
-  const again = await db.rpc(IDS.attendantA, 'sync_trip_events', { p_events: events.slice(0, 2) });
+  const again = await db.rpc(IDS.attendantA, 'sync_trip_events', { p_events: events.slice(0, 1) });
   assert.equal(again[0].duplicate, true);
-  assert.equal(again[1].duplicate, true);
+  assert.equal((await db.rpc(IDS.driverA, 'sync_trip_events', { p_events: driverEvents.slice(0, 1) }))[0].duplicate, true);
   const [cnt] = await db.admin('select count(*)::int n from public.trip_events where trip_id = $1', [trip]);
   assert.equal(cnt.n, 2);
   const [ts] = await db.admin('select boarded_at from public.trip_students where trip_id = $1 and student_id = $2', [trip, IDS.sara]);
-  assert.equal(ts.boarded_at.getTime(), new Date(events[1].client_ts).getTime());
+  assert.equal(ts.boarded_at.getTime(), new Date(events[0].client_ts).getTime());
   // one "boarded" notification even after replay
   assert.equal((await db.admin(`select count(*)::int n from public.notifications where trip_id = $1 and kind = 'boarded'`, [trip]))[0].n, 1);
   // a different event reusing an id of another kind is rejected
-  const bad = await db.rpc(IDS.attendantA, 'sync_trip_events', { p_events: [{ ...events[1], kind: 'drop' }] });
+  const bad = await db.rpc(IDS.attendantA, 'sync_trip_events', { p_events: [{ ...events[0], kind: 'drop' }] });
   assert.equal(bad[0].ok, false);
   // batch limit
   await assert.rejects(db.rpc(IDS.attendantA, 'sync_trip_events', { p_events: Array.from({ length: 201 }, () => events[0]) }), pgError('batch_too_large'));
+}));
+
+test('start, end and positions are the driver\'s; the attendant records board/drop/not-boarded', () => withDb(async (db) => {
+  const trip = await db.tripId(IDS.routeA1, 'to_school');
+  await assert.rejects(db.rpc(IDS.attendantA, 'start_trip', { p_trip: trip }), pgError('driver_only'));
+  const viaSync = await db.rpc(IDS.attendantA, 'sync_trip_events', { p_events: [
+    { client_event_id: randomUUID(), trip_id: trip, kind: 'start', client_ts: new Date().toISOString() }] });
+  assert.deepEqual([viaSync[0].ok, viaSync[0].error], [false, 'driver_only']);
+  assert.equal((await db.rpc(IDS.driverA, 'start_trip', { p_trip: trip })).ok, true);
+
+  await assert.rejects(db.rpc(IDS.attendantA, 'push_position', { p_trip: trip, p_lat: 24.7, p_lng: 46.6 }), pgError('driver_only'));
+  const pos = await db.rpc(IDS.attendantA, 'sync_trip_events', { p_events: [
+    { client_event_id: randomUUID(), trip_id: trip, kind: 'position', client_ts: new Date().toISOString(), payload: { lat: 24.7, lng: 46.6 } }] });
+  assert.deepEqual([pos[0].ok, pos[0].error], [false, 'driver_only']);
+  assert.equal((await db.admin('select count(*)::int n from public.bus_positions where trip_id = $1', [trip]))[0].n, 0);
+
+  // the attendant still records the children and can read the medical note of the trip's children
+  assert.equal((await db.rpc(IDS.attendantA, 'record_board', { p_trip: trip, p_student: IDS.sara })).status, 'boarded');
+  assert.equal((await db.rpc(IDS.attendantA, 'mark_not_boarded', { p_trip: trip, p_student: IDS.omar })).ok, true);
+  assert.equal((await db.rpc(IDS.attendantA, 'record_drop', { p_trip: trip, p_student: IDS.sara })).ok, true);
+  assert.equal(typeof (await db.rpc(IDS.attendantA, 'student_medical', { p_student: IDS.sara })).allowed, 'boolean');
+
+  await assert.rejects(db.rpc(IDS.attendantA, 'end_trip', { p_trip: trip }), pgError('driver_only'));
+  assert.equal((await db.rpc(IDS.driverA, 'end_trip', { p_trip: trip })).ok, true);
 }));
 
 test('position pushes: crew only, running trip only; "near" notification once', () => withDb(async (db) => {

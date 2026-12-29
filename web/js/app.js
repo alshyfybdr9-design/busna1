@@ -1,11 +1,15 @@
 // App shell: hash router, sign-in (Saudi phone + OTP), role-based home.
-// Stage 1: role homes are placeholders; the real screens come in stage 2+ (docs/ux.md).
-// All text comes from copy.js (UX). Data is only ever inserted with textContent (R-90).
+// Parent screens live in parent.js (stage 2). Crew, company and platform homes are still
+// placeholders. All text comes from copy.js (UX). Data is only ever inserted with textContent (R-90).
 import { t, fill, seconds } from './copy.js';
 import { h, clear, normalizeDigits, digitsOnly, normalizeSaudiPhone, formatPhoneLocal } from './util.js';
 import { getBackend, clearLocalAppData, ApiError } from './supabase.js';
+import {
+  icon, fillNodes, ltr, toast, errorText, setBusy, setFieldError, compactTopbar, render, spinnerPage,
+  updateOfflineBar, listGroup, listRow,
+} from './ui.js';
+import { initParent, routeParent, leaveScreen, applyTheme, resetParentCache } from './parent.js';
 
-const root = document.getElementById('app');
 const ROLE_KEY = 'busna.role';
 
 const state = {
@@ -14,120 +18,7 @@ const state = {
   pendingPhone: null, // E.164, kept in memory only (never in the URL, R-97)
 };
 
-// --------------------------------------------------------------------- helpers
-
-function icon(name) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', 'icon');
-  svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  use.setAttribute('href', `assets/icons.svg#${name}`);
-  svg.append(use);
-  return svg;
-}
-
-/** fill() for DOM: placeholders whose value is a Node are inserted as that node. */
-function fillNodes(str, vars) {
-  const out = [];
-  let last = 0;
-  String(str).replace(/\{(\w+)\}/g, (m, k, idx) => {
-    out.push(str.slice(last, idx));
-    const v = vars[k];
-    out.push(v instanceof Node ? v : v != null ? String(v) : m);
-    last = idx + m.length;
-    return m;
-  });
-  out.push(str.slice(last));
-  return out.filter((x) => x !== '');
-}
-
-function ltr(text) {
-  return h('bdi', { dir: 'ltr' }, text);
-}
-
-export function toast(text, { danger = false } = {}) {
-  const region = document.getElementById('toasts');
-  if (!region) return;
-  const el = h('div', { class: danger ? 'toast toast--danger' : 'toast', role: 'status' },
-    icon(danger ? 'i-alert' : 'i-check-circle'), h('span', {}, text));
-  region.append(el);
-  setTimeout(() => {
-    el.classList.add('is-leaving');
-    el.addEventListener('animationend', () => el.remove(), { once: true });
-    setTimeout(() => el.remove(), 600);
-  }, 4000);
-}
-
-function errorText(err) {
-  const code = err instanceof ApiError ? err.code : 'unknown';
-  switch (code) {
-    case 'network': return t.errors.network;
-    case 'otp_invalid': return t.auth.otpWrong;
-    case 'otp_expired': return t.auth.otpExpired;
-    case 'sms_rate_limited': return t.auth.smsTooMany;
-    case 'rate_limited': return t.errors.tooMany;
-    case 'session_expired': return t.auth.sessionExpired;
-    case 'not_found':
-    case 'not_allowed': return t.errors.notAllowed;
-    case 'trip_not_running': return t.errors.tripNotRunning;
-    default: return t.errors.generic;
-  }
-}
-
-function setBusy(button, busy, busyText) {
-  if (busy) {
-    button.dataset.label = button.textContent;
-    button.textContent = busyText;
-    button.setAttribute('aria-busy', 'true');
-    button.disabled = true;
-  } else {
-    if (button.dataset.label) button.textContent = button.dataset.label;
-    button.removeAttribute('aria-busy');
-    button.disabled = false;
-  }
-}
-
-function setFieldError(field, input, errEl, text) {
-  field.classList.toggle('field--error', !!text);
-  input.setAttribute('aria-invalid', text ? 'true' : 'false');
-  clear(errEl);
-  if (text) errEl.append(icon('i-alert'), h('span', {}, text));
-  errEl.hidden = !text;
-}
-
-function compactTopbar(title, { back = null, trail = [] } = {}) {
-  return h('header', { class: 'topbar topbar--compact' },
-    h('div', { class: 'topbar__row' },
-      h('div', { class: 'topbar__lead' },
-        back ? h('a', { class: 'topbar__btn topbar__btn--back', href: back, 'aria-label': t.a11y.back },
-          icon('i-chevron-back'), h('span', {}, t.common.back)) : null),
-      h('h1', { class: 'topbar__title' }, title),
-      h('div', { class: 'topbar__trail' }, ...trail)));
-}
-
-function render(...nodes) {
-  clear(root).append(...nodes);
-  updateOfflineBar();
-  const focusTarget = root.querySelector('[data-autofocus]') || root.querySelector('h1');
-  if (focusTarget) {
-    if (!focusTarget.hasAttribute('tabindex') && focusTarget.tagName === 'H1') focusTarget.setAttribute('tabindex', '-1');
-    focusTarget.focus({ preventScroll: true });
-  }
-}
-
-// ---------------------------------------------------------------- offline bar
-
-function updateOfflineBar() {
-  const existing = root.querySelector('.offline-bar');
-  if (navigator.onLine) {
-    existing?.remove();
-    return;
-  }
-  if (existing) return;
-  const bar = h('div', { class: 'offline-bar', role: 'status' }, icon('i-wifi-off'), h('span', {}, t.common.offlineStale));
-  const top = root.querySelector('.topbar');
-  if (top) top.after(bar); else root.prepend(bar);
-}
+applyTheme();
 window.addEventListener('offline', updateOfflineBar);
 window.addEventListener('online', () => { updateOfflineBar(); toast(t.common.backOnline); });
 
@@ -175,21 +66,22 @@ function viewSignIn() {
       state.pendingPhone = phone;
       location.hash = '#/otp';
     } catch (ex) {
-      clear(formErr).append(h('span', {}, errorText(ex)));
+      clear(formErr).append(icon('i-alert'), h('span', {}, errorText(ex)));
       formErr.hidden = false;
+      formErr.style.display = 'flex';
     } finally {
       setBusy(button, false);
     }
   });
 
   render(h('main', { class: 'page' },
-    h('div', { class: 'stack stack--lg' },
-      h('img', { class: 'logo logo--lg', src: 'assets/logo.svg', alt: t.a11y.logo }),
+    h('div', { class: 'stack stack--xl' },
+      h('img', { class: 'logo logo--lg', src: 'assets/logo-lockup.svg', alt: t.a11y.logo }),
       h('div', { class: 'stack stack--sm' },
-        h('h1', {}, t.auth.welcomeTitle),
-        h('p', {}, t.auth.welcomeBody)),
+        h('h1', { class: 'text-large-title' }, t.auth.welcomeTitle),
+        h('p', { class: 'text-callout text-secondary' }, t.auth.welcomeBody)),
       form,
-      h('p', { class: 'field__hint' }, t.auth.terms))));
+      h('p', { class: 'text-footnote text-secondary' }, t.auth.terms))));
 }
 
 function viewOtp() {
@@ -199,10 +91,12 @@ function viewOtp() {
     class: 'input input--ltr', id: 'otp', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code',
     dir: 'ltr', maxlength: 12, 'aria-label': t.a11y.otpInput, 'aria-describedby': 'otp-err', 'data-autofocus': true,
   });
+  input.style.letterSpacing = '0.4em';
+  input.style.fontVariantNumeric = 'tabular-nums';
   const err = h('p', { class: 'field__error', id: 'otp-err', hidden: true });
   const field = h('div', { class: 'field' }, h('label', { class: 'field__label', for: 'otp' }, t.auth.otpLabel), input, err);
   const button = h('button', { class: 'btn btn--primary btn--block', type: 'submit' }, t.auth.verify);
-  const resendRow = h('p', { class: 'field__hint', 'aria-live': 'polite' });
+  const resendRow = h('p', { class: 'text-footnote text-secondary', 'aria-live': 'polite' });
 
   let left = 60;
   let timer = null;
@@ -244,6 +138,7 @@ function viewOtp() {
     try {
       await state.backend.verifyOtp(phone, code);
       state.pendingPhone = null;
+      state.session = null;
       clearInterval(timer);
       location.hash = '#/home';
     } catch (ex) {
@@ -269,9 +164,9 @@ function viewOtp() {
     h('main', { class: 'page' },
       h('div', { class: 'stack stack--lg' },
         h('div', { class: 'stack stack--sm' },
-          h('h1', {}, t.auth.otpTitle),
-          h('p', {}, ...fillNodes(t.auth.otpBody, { phone: ltr(formatPhoneLocal(phone)) })),
-          h('a', { href: '#/signin', class: 'btn btn--plain btn--sm' }, t.auth.changePhone)),
+          h('h1', { class: 'text-title-1' }, t.auth.otpTitle),
+          h('p', { class: 'text-callout text-secondary' }, ...fillNodes(t.auth.otpBody, { phone: ltr(formatPhoneLocal(phone)) })),
+          h('div', {}, h('a', { href: '#/signin', class: 'btn btn--plain btn--sm' }, t.auth.changePhone))),
         form)));
 }
 
@@ -291,25 +186,27 @@ const HOME_LABEL = {
   crew: () => t.common.crew,
   parent: () => t.common.roles.parent,
   platform: () => t.common.roles.platform,
-  onboarding: () => t.common.roles.parent,
 };
+const HOME_ICON = { company: 'i-chart', crew: 'i-bus', parent: 'i-child', platform: 'i-shield' };
 
 async function loadSession() {
   state.session = await state.backend.rpc('my_session');
   return state.session;
 }
 
+function sessionExpired() {
+  toast(t.auth.sessionExpired);
+  state.session = null;
+  location.hash = '#/signin';
+}
+
 async function viewHome() {
-  render(h('main', { class: 'page' }, h('span', { class: 'spinner', role: 'progressbar', 'aria-label': t.a11y.loading })));
+  render(spinnerPage());
   let session;
   try {
     session = await loadSession();
   } catch (ex) {
-    if (ex instanceof ApiError && ex.code === 'session_expired') {
-      toast(t.auth.sessionExpired);
-      location.hash = '#/signin';
-      return;
-    }
+    if (ex instanceof ApiError && ex.code === 'session_expired') { sessionExpired(); return; }
     renderError(ex, viewHome);
     return;
   }
@@ -322,29 +219,26 @@ async function viewHome() {
 }
 
 function viewRolePicker(homes) {
-  const rows = homes.map((home) => {
-    const btn = h('button', { class: 'list-row list-row--action', type: 'button' },
-      h('span', { class: 'list-row__body' }, h('span', { class: 'list-row__title' }, HOME_LABEL[home]())),
-      h('span', { class: 'list-row__chevron' }, icon('i-chevron')));
-    btn.addEventListener('click', () => {
+  const rows = homes.map((home) => listRow({
+    iconName: HOME_ICON[home], title: HOME_LABEL[home](), onclick: () => {
       localStorage.setItem(ROLE_KEY, home);
       location.hash = `#/${home}`;
-    });
-    return btn;
-  });
+    },
+  }));
   render(h('main', { class: 'page' },
     h('div', { class: 'stack stack--lg' },
-      h('div', { class: 'stack stack--sm' }, h('h1', {}, t.auth.rolePickerTitle), h('p', {}, t.auth.rolePickerBody)),
-      h('div', { class: 'list-group' }, h('div', { class: 'list' }, ...rows)))));
+      h('div', { class: 'stack stack--sm' }, h('h1', { class: 'text-title-1' }, t.auth.rolePickerTitle),
+        h('p', { class: 'text-callout text-secondary' }, t.auth.rolePickerBody)),
+      listGroup({ rows }))));
 }
 
-/** Placeholder for each role's home until its screens are built (stage 2+). */
+/** Placeholder for the crew / company / platform homes until their screens are built. */
 async function viewRoleHome(home) {
   if (!state.session) {
     try { await loadSession(); } catch (ex) { renderError(ex, () => viewRoleHome(home)); return; }
   }
   const s = state.session;
-  if (home !== 'onboarding' && !homesOf(s).includes(home)) { location.hash = '#/home'; return; }
+  if (!homesOf(s).includes(home)) { location.hash = '#/home'; return; }
   const signOut = h('button', { class: 'btn btn--danger-plain btn--block', type: 'button' }, icon('i-logout'),
     h('span', {}, t.parent.settings.signOut));
   signOut.addEventListener('click', doSignOut);
@@ -364,6 +258,7 @@ async function viewRoleHome(home) {
 async function doSignOut() {
   try { await state.backend.signOut(); } finally {
     clearLocalAppData();
+    resetParentCache();
     state.session = null;
     toast(t.auth.signedOut);
     location.hash = '#/signin';
@@ -374,7 +269,9 @@ function renderError(err, retry) {
   const btn = h('button', { class: 'btn btn--secondary', type: 'button' }, t.common.retry);
   btn.addEventListener('click', retry);
   render(h('main', { class: 'page' },
-    h('div', { class: 'card stack stack--md', role: 'alert' }, h('p', {}, errorText(err)), btn)));
+    h('div', { class: 'banner banner--danger', role: 'alert' }, icon('i-alert'),
+      h('div', { class: 'banner__body' }, h('p', { class: 'banner__text' }, errorText(err)),
+        h('div', { class: 'banner__actions' }, btn)))));
 }
 
 // --------------------------------------------------------------------- router
@@ -386,18 +283,18 @@ const ROUTES = {
   '/otp': viewOtp,
   '/home': viewHome,
   '/switch-role': () => { localStorage.removeItem(ROLE_KEY); viewRolePicker(homesOf(state.session || {})); },
-  '/parent': () => viewRoleHome('parent'),
-  '/onboarding': () => viewRoleHome('onboarding'),
   '/crew': () => viewRoleHome('crew'),
   '/company': () => viewRoleHome('company'),
   '/platform': () => viewRoleHome('platform'),
 };
 
 async function route() {
+  leaveScreen();
   const path = (location.hash.replace(/^#/, '').split('?')[0]) || '/home';
   const signedIn = !!(await state.backend.getSession());
   if (!signedIn && !PUBLIC_ROUTES.has(path)) { location.hash = '#/signin'; return; }
   if (signedIn && PUBLIC_ROUTES.has(path)) { location.hash = '#/home'; return; }
+  if (await routeParent(path)) return;
   (ROUTES[path] || viewHome)();
 }
 
@@ -411,7 +308,15 @@ async function start() {
     return;
   }
   state.backend.onAuthChange((event) => {
-    if (event === 'SIGNED_OUT') { state.session = null; }
+    if (event === 'SIGNED_OUT') { state.session = null; resetParentCache(); }
+  });
+  initParent({
+    backend: state.backend,
+    session: () => state.session,
+    reloadSession: loadSession,
+    signOut: doSignOut,
+    expired: sessionExpired,
+    homesOf,
   });
   window.addEventListener('hashchange', route);
   route();

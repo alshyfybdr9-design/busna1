@@ -1233,6 +1233,46 @@ export const t = {
     themeOption: 'المظهر: {name}',
     newWindow: 'يفتح صفحة الدفع',
   },
+
+  // added by code team (stage 2) — strings the screens needed that were not in the
+  // sections above. Glossary and tone: docs/ux.md §1 and §14. UX may move or reword these.
+  added: {
+    demoNotice: 'نسخة تجريبية: كل البيانات هنا للتجربة وما تنحفظ.',
+    link: {
+      relationLabel: 'صلتك بالطالب',
+      relationRequired: 'اختر صلتك بالطالب.',
+      noCodeBody: 'اطلب من الشركة رمز ربط للطالب.',
+      codeIncomplete: 'اكتب رمز الربط كامل، 8 أرقام.',
+    },
+    track: {
+      recenter: 'توسيط الخريطة على الباص',
+      schoolMarker: 'المدرسة',
+      mapAttribution: '© مساهمو OpenStreetMap',
+      locationOffTitle: 'موقع الباص مقفل',
+      locationOffBody: 'فعّل موقع الباص لـ{name} من «حسابي» عشان تشوف الباص هنا.',
+      openSettings: 'فتح حسابي',
+    },
+    absence: {
+      dateInputLabel: 'اختر التاريخ',
+      chooseChild: 'اختر الطالب.',
+    },
+    settings: {
+      editName: 'تعديل الاسم',
+      locationTitle: 'موقع الباص وقت الرحلة',
+      locationFooter: 'إذا قفلته، ما تشوف موقع الباص لهالطالب. تنبيهات الركوب والنزول توصلك عادي.',
+      locationOn: 'تم تشغيل موقع الباص لـ{name}.',
+      locationOff: 'تم إيقاف موقع الباص لـ{name}.',
+    },
+    errors: {
+      childOnboard: 'باقي طالب في الباص. سجّل النزول قبل إنهاء الرحلة.',
+      receiverRequired: 'اختر المستلم من القائمة قبل التسليم.',
+      driverOnly: 'بدء الرحلة وإنهاؤها من جوال السائق.',
+      invalidDate: 'التاريخ غير صحيح. اختر يوم من اليوم وطالع.',
+      invalidInput: 'تأكد من البيانات وجرّب مرة ثانية.',
+      consentRequired: 'لازم توافق على استخدام البيانات قبل تكمّل.',
+      profileRequired: 'اكتب اسمك قبل تكمّل.',
+    },
+  },
 };
 
 function deepFreeze(o) {
