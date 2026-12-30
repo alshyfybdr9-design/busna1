@@ -3,7 +3,7 @@
 // cross-origin requests and non-GET requests are not touched at all (docs/security.md R-92).
 // Strategy: network first (always fresh when online), cached shell when offline.
 
-const VERSION = 'busna-shell-v6';
+const VERSION = 'busna-shell-v7';
 
 const SHELL = [
   './',
@@ -23,6 +23,7 @@ const SHELL = [
   'js/crew.js',
   'js/queue.js',
   'js/owner.js',
+  'js/platform.js',
   'js/qr.js',
   'js/pay.js',
   'js/chat.js',

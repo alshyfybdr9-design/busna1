@@ -1105,12 +1105,8 @@ async function viewSettings() {
     const rows = [];
     if (state === 'ios-install') {
       rows.push(listRow({ iconName: 'i-bell', title: `${S.notifications} · ${NT.thisDevice}`, value: S.notificationsOff, chevron: false }));
-      const steps = h('div', { class: 'stack stack--xs text-subhead', role: 'list' },
-        ...O.installStepsIos.map((x, i) => h('p', { role: 'listitem' }, `${i + 1}. ${x}`)));
       return h('div', { class: 'stack stack--sm' },
-        h('section', { class: 'list-group' }, h('h2', { class: 'list-group__header' }, S.notifications),
-          h('div', { class: 'card stack stack--sm' },
-            h('p', { class: 'weight-semibold' }, O.installTitle), h('p', { class: 'text-subhead text-secondary' }, O.installBodyIos), steps)),
+        h('section', { class: 'list-group' }, h('h2', { class: 'list-group__header' }, S.notifications), installCard()),
         listGroup({ rows: [help], footer: S.safetyAlwaysOn }));
     }
     const input = h('input', { type: 'checkbox', role: 'switch', checked: state === 'on', id: 'push-switch',
@@ -1138,13 +1134,25 @@ async function viewSettings() {
     return listGroup({ header: S.notifications, rows: [row, help], footer: [why, S.safetyAlwaysOn].filter(Boolean).join(' ') });
   }
 
+  // iPhone Safari: «أضف باصنا للشاشة الرئيسية» (design.md: .install-card + ol.install-steps, CSS numbers)
+  function installCard() {
+    const O = t.onboarding;
+    const keys = ['i-share', 'i-add-square', 'i-bell'];
+    return h('div', { class: 'card install-card' },
+      h('div', { class: 'install-card__head' }, h('img', { class: 'install-card__icon', src: 'assets/app-icon.svg', alt: '' }),
+        h('div', {}, h('p', { class: 'install-card__title' }, O.installTitle), h('p', { class: 'install-card__text' }, O.installBodyIos))),
+      h('ol', { class: 'install-steps' }, ...O.installStepsIos.map((x, i) => h('li', {},
+        h('span', { class: 'install-steps__text' }, x),
+        keys[i] ? h('span', { class: 'install-steps__key', 'aria-hidden': 'true' }, icon(keys[i])) : null))));
+  }
+
   function helpSheet(state) {
     const O = t.onboarding;
     const sh = sheetDialog(S.notificationsHelp, { closeLabel: t.common.close });
     const steps = state === 'ios-install' ? O.installStepsIos : A.notify.helpSteps;
     sh.body.append(h('div', { class: 'stack' },
-      state === 'ios-install' ? h('p', {}, O.installBodyIos) : null,
-      h('div', { class: 'stack stack--sm', role: 'list' }, ...steps.map((x, i) => h('p', { role: 'listitem' }, `${i + 1}. ${x}`))),
+      state === 'ios-install' ? installCard()
+        : h('ol', { class: 'install-steps' }, ...steps.map((x) => h('li', {}, h('span', { class: 'install-steps__text' }, x)))),
       h('p', { class: 'text-subhead text-secondary' }, S.safetyAlwaysOn)));
     sh.open();
   }

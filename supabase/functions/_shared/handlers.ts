@@ -7,6 +7,10 @@
 //                The webhook body is never trusted for amount or status. Replays change nothing.
 //   pay-status   parent (JWT), from the return page → owns the payment? → if still pending, re-fetch
 //                the charge from Tap and confirm it → return the payment state.
+//
+// Stage 6: the same handlers also take `kind: 'platform'`: a company owner paying the PLATFORM's invoice
+// with the platform's own Tap key (Vault tap_secret_platform). Each kind has its own database functions
+// (below); the Tap metadata carries kind 'platform', so a charge of one kind never settles the other.
 import {
   CHARGE_ID, TapError, type ChargeContext, type TapCharge, chargeMatches, confirmArgs, createTapCharge,
   getTapCharge, isTapPayUrl, verifyWebhookSignature,
@@ -85,19 +89,42 @@ function clientError(deps: Deps, ex: unknown): Response {
   return json(deps, 500, { error: 'server' }, true);
 }
 
+// The database functions of each kind of payment.
+type PayKind = {
+  kind: 'fee' | 'platform';
+  create: string; context: string; claim: string; attach: string; confirm: string; mine: string; check: string;
+  rechecks: string;
+  secret: (deps: Deps, companyId: string) => Promise<string>;
+  returnPath: (paymentId: string) => string;
+};
+const FEE: PayKind = {
+  kind: 'fee', create: 'create_payment', context: 'pay_charge_context', claim: 'pay_claim_charge', attach: 'attach_tap_charge',
+  confirm: 'confirm_tap_charge', mine: 'my_payment', check: 'pay_status_check', rechecks: 'pay_due_rechecks',
+  secret: (deps, companyId) => deps.serviceRpc('pay_tap_secret', { p_company: companyId }),
+  returnPath: (pid) => `/#/pay/return?pid=${pid}`,
+};
+const PLATFORM: PayKind = {
+  kind: 'platform', create: 'create_platform_payment', context: 'platform_pay_charge_context',
+  claim: 'platform_pay_claim_charge', attach: 'attach_platform_charge', confirm: 'confirm_platform_charge',
+  mine: 'my_platform_payment', check: 'platform_pay_status_check', rechecks: 'platform_pay_due_rechecks',
+  secret: (deps) => deps.serviceRpc('platform_pay_tap_secret', {}),
+  returnPath: (pid) => `/#/company/settings?pid=${pid}`,
+};
+const kindOf = (body: any): PayKind => (body?.kind === 'platform' ? PLATFORM : FEE);
+
 /** Confirm a payment from a charge FETCHED from Tap (never from a webhook body or a redirect). */
-async function confirmFetched(deps: Deps, paymentId: string, fetched: TapCharge) {
-  return deps.serviceRpc('confirm_tap_charge', confirmArgs(paymentId, fetched));
+async function confirmFetched(deps: Deps, paymentId: string, fetched: TapCharge, k: PayKind = FEE) {
+  return deps.serviceRpc(k.confirm, confirmArgs(paymentId, fetched));
 }
 
 // ------------------------------------------------------------------ pay-create
 const sleep = (deps: Deps, ms: number) => (deps.sleep ? deps.sleep(ms) : new Promise<void>((r) => setTimeout(r, ms)));
 
 /** Another pay-create is opening the Tap charge for this payment (P4-3): wait for it (max ~5 s). */
-async function waitForCharge(deps: Deps, paymentId: string): Promise<ChargeContext | null> {
+async function waitForCharge(deps: Deps, paymentId: string, k: PayKind): Promise<ChargeContext | null> {
   for (let i = 0; i < 20; i++) {
     await sleep(deps, 250);
-    const ctx: ChargeContext = await deps.serviceRpc('pay_charge_context', { p_payment: paymentId });
+    const ctx: ChargeContext = await deps.serviceRpc(k.context, { p_payment: paymentId });
     if (ctx.tap_charge_id || ctx.status !== 'pending') return ctx;
   }
   return null;
@@ -113,21 +140,22 @@ export async function handlePayCreate(req: Request, deps: Deps): Promise<Respons
     const invoiceId = String(body?.invoice_id || '');
     if (!UUID.test(invoiceId)) return json(deps, 400, { error: 'invalid_input' }, true);
     const urlOk = deps.payUrlOk || isTapPayUrl;
+    const k = kindOf(body);
 
     for (let attempt = 0; attempt < 2; attempt++) {
       // as the parent: proves the invoice is theirs, due, and gives the (reused) payment id
-      const paymentId: string = await deps.userRpc(jwt, 'create_payment', { p_invoice: invoiceId });
-      let ctx: ChargeContext = await deps.serviceRpc('pay_charge_context', { p_payment: paymentId });
+      const paymentId: string = await deps.userRpc(jwt, k.create, { p_invoice: invoiceId });
+      let ctx: ChargeContext = await deps.serviceRpc(k.context, { p_payment: paymentId });
       // P4-1: never open or continue a Tap page for another amount than the invoice's current one
       if (ctx.invoice_amount_halalas !== undefined && ctx.amount_halalas !== ctx.invoice_amount_halalas) {
         deps.log?.('pay_amount_stale');
         return json(deps, 409, { error: 'payment_pending' }, true);
       }
-      const secret: string = await deps.serviceRpc('pay_tap_secret', { p_company: ctx.company_id });
+      const secret: string = await k.secret(deps, ctx.company_id);
 
       if (!ctx.tap_charge_id) {
-        if (await deps.serviceRpc('pay_claim_charge', { p_payment: paymentId })) {
-          const redirect = `${deps.appUrl}/#/pay/return?pid=${paymentId}`;
+        if (await deps.serviceRpc(k.claim, { p_payment: paymentId })) {
+          const redirect = `${deps.appUrl}${k.returnPath(paymentId)}`;
           const charge = await createTapCharge(deps.fetch, deps.tapBase, secret, ctx, redirect, deps.webhookUrl);
           const wrong = chargeMatches(charge, { ...ctx, tap_charge_id: null });
           if (wrong || !urlOk(charge.transaction?.url)) {
@@ -135,16 +163,16 @@ export async function handlePayCreate(req: Request, deps: Deps): Promise<Respons
             return json(deps, 503, { error: 'pay_unavailable' }, true);
           }
           try {
-            await deps.serviceRpc('attach_tap_charge', { p_payment: paymentId, p_charge_id: charge.id });
+            await deps.serviceRpc(k.attach, { p_payment: paymentId, p_charge_id: charge.id });
             return json(deps, 200, { url: charge.transaction!.url }, true);
           } catch (ex) {
             if (!(ex instanceof RpcError && ex.code === 'charge_mismatch')) throw ex;
             // someone attached another charge meanwhile: continue THAT one (ours is never shown)
-            ctx = await deps.serviceRpc('pay_charge_context', { p_payment: paymentId });
+            ctx = await deps.serviceRpc(k.context, { p_payment: paymentId });
             if (!ctx.tap_charge_id) return json(deps, 409, { error: 'payment_pending' }, true);
           }
         } else {
-          const waited = await waitForCharge(deps, paymentId);
+          const waited = await waitForCharge(deps, paymentId, k);
           if (!waited?.tap_charge_id) return json(deps, 409, { error: 'payment_pending' }, true);
           ctx = waited;
         }
@@ -155,7 +183,7 @@ export async function handlePayCreate(req: Request, deps: Deps): Promise<Respons
       if (String(fetched.status).toUpperCase() === 'INITIATED' && !chargeMatches(fetched, ctx) && urlOk(fetched.transaction?.url)) {
         return json(deps, 200, { url: fetched.transaction!.url }, true);
       }
-      const r = await confirmFetched(deps, paymentId, fetched);
+      const r = await confirmFetched(deps, paymentId, fetched, k);
       if (r?.status === 'captured' || r?.invoice_status === 'paid') return json(deps, 200, { status: 'paid' }, true);
       if (r?.status === 'pending') return json(deps, 409, { error: 'payment_pending' }, true);
       // failed / canceled / refund_due: create_payment opens a new payment
@@ -174,15 +202,25 @@ export async function handleWebhook(req: Request, deps: Deps): Promise<Response>
   const chargeId = typeof body?.id === 'string' ? body.id : '';
   if (!CHARGE_ID.test(chargeId)) return json(null, 400, { error: 'invalid_input' });
 
-  // which company's key signs this? Find our payment by the charge id (or the payment id Tap echoes back)
+  // which key signs this (a company's, or the platform's)? Find our payment by the charge id (or the
+  // payment id Tap echoes back). The metadata kind is only a hint for where to look first.
   let ctx: ChargeContext | null = null;
-  try {
-    ctx = await deps.serviceRpc('pay_charge_context', { p_charge_id: chargeId });
-  } catch {
-    const pid = body?.metadata?.payment_id;
-    if (typeof pid === 'string' && UUID.test(pid)) {
-      try { ctx = await deps.serviceRpc('pay_charge_context', { p_payment: pid }); } catch { ctx = null; }
+  let k = kindOf(body?.metadata);
+  const find = async (kind: PayKind): Promise<ChargeContext | null> => {
+    try {
+      return await deps.serviceRpc(kind.context, { p_charge_id: chargeId });
+    } catch {
+      const pid = body?.metadata?.payment_id;
+      if (typeof pid === 'string' && UUID.test(pid)) {
+        try { return await deps.serviceRpc(kind.context, { p_payment: pid }); } catch { return null; }
+      }
+      return null;
     }
+  };
+  ctx = await find(k);
+  if (!ctx) {
+    k = k === FEE ? PLATFORM : FEE;
+    ctx = await find(k);
   }
   if (!ctx || (ctx.tap_charge_id && ctx.tap_charge_id !== chargeId)) {
     deps.log?.('webhook_unknown_charge');
@@ -190,14 +228,14 @@ export async function handleWebhook(req: Request, deps: Deps): Promise<Response>
   }
 
   try {
-    const secret: string = await deps.serviceRpc('pay_tap_secret', { p_company: ctx.company_id });
+    const secret: string = await k.secret(deps, ctx.company_id);
     if (!await verifyWebhookSignature(body, req.headers.get('hashstring'), secret)) {
       deps.log?.('webhook_bad_signature');
       return json(null, 401, { error: 'bad_signature' });
     }
     // R-73: the body is only a hint. Ask Tap for the charge and use ONLY that answer.
     const fetched = await getTapCharge(deps.fetch, deps.tapBase, secret, chargeId);
-    const r = await confirmFetched(deps, ctx.payment_id, fetched);
+    const r = await confirmFetched(deps, ctx.payment_id, fetched, k);
     if (r?.ok === false) return json(null, 409, { ok: false, error: r.error });
     return json(null, 200, { ok: true, status: r?.status, changed: !!r?.changed });
   } catch (ex) {
@@ -217,21 +255,22 @@ export async function handlePayStatus(req: Request, deps: Deps): Promise<Respons
     const body = await readJson(req);
     paymentId = String(body?.payment_id || '');
     if (!UUID.test(paymentId)) return json(deps, 400, { error: 'invalid_input' }, true);
-    const st = await deps.userRpc(jwt, 'my_payment', { p_payment: paymentId });   // ownership check
+    const k = kindOf(body);
+    const st = await deps.userRpc(jwt, k.mine, { p_payment: paymentId });   // ownership check
     if (st.status !== 'pending') return json(deps, 200, st, true);
     // P4-5: rate limited per user; Tap is asked at most every 10 s per payment
-    if (!await deps.userRpc(jwt, 'pay_status_check', { p_payment: paymentId })) return json(deps, 200, st, true);
-    const ctx: ChargeContext = await deps.serviceRpc('pay_charge_context', { p_payment: paymentId });
+    if (!await deps.userRpc(jwt, k.check, { p_payment: paymentId })) return json(deps, 200, st, true);
+    const ctx: ChargeContext = await deps.serviceRpc(k.context, { p_payment: paymentId });
     if (!ctx.tap_charge_id) return json(deps, 200, st, true);
-    const secret: string = await deps.serviceRpc('pay_tap_secret', { p_company: ctx.company_id });
+    const secret: string = await k.secret(deps, ctx.company_id);
     try {
       const fetched = await getTapCharge(deps.fetch, deps.tapBase, secret, ctx.tap_charge_id);
-      await confirmFetched(deps, paymentId, fetched);
+      await confirmFetched(deps, paymentId, fetched, k);
     } catch (ex) {
       // Tap did not answer: the page keeps polling our database; the webhook settles it later
       deps.log?.('pay_status_tap_error', { code: ex instanceof Error ? ex.message : 'error' });
     }
-    return json(deps, 200, await deps.userRpc(jwt, 'my_payment', { p_payment: paymentId }), true);
+    return json(deps, 200, await deps.userRpc(jwt, k.mine, { p_payment: paymentId }), true);
   } catch (ex) {
     return clientError(deps, ex);
   }
@@ -252,28 +291,29 @@ export async function handlePayReconcile(req: Request, deps: Deps): Promise<Resp
   const token = bearer(req) || '';
   if (!deps.cronSecret || !sameSecret(token, deps.cronSecret)) return json(null, 401, { error: 'unauthorized' });
   const stats = { expired: 0, checked: 0, changed: 0, stuck: 0, errors: 0 };
-  let due: { expired: number; payments: { payment_id: string; company_id: string; tap_charge_id: string; stuck: boolean }[] };
-  try {
-    due = await deps.serviceRpc('pay_due_rechecks', { p_limit: 50 });
-  } catch {
-    return json(null, 502, { error: 'server' });
-  }
-  stats.expired = due.expired || 0;
-  const keys = new Map<string, string | null>();
-  for (const p of due.payments || []) {
+  for (const k of [FEE, PLATFORM]) {
+    let due: { expired: number; payments: { payment_id: string; company_id: string; tap_charge_id: string; stuck: boolean }[] };
     try {
-      if (!keys.has(p.company_id)) {
-        keys.set(p.company_id, await deps.serviceRpc('pay_tap_secret', { p_company: p.company_id }).catch(() => null));
-      }
-      const secret = keys.get(p.company_id);
-      if (!secret) { stats.errors++; continue; }
-      const fetched = await getTapCharge(deps.fetch, deps.tapBase, secret, p.tap_charge_id);
-      const r = await confirmFetched(deps, p.payment_id, fetched);
-      stats.checked++;
-      if (r?.changed) stats.changed++;
-      else if (p.stuck) stats.stuck++;
+      due = await deps.serviceRpc(k.rechecks, { p_limit: 50 });
     } catch {
-      stats.errors++;
+      return json(null, 502, { error: 'server' });
+    }
+    stats.expired += due.expired || 0;
+    const keys = new Map<string, string | null>();
+    for (const p of due.payments || []) {
+      try {
+        const keyId = k === PLATFORM ? 'platform' : p.company_id;
+        if (!keys.has(keyId)) keys.set(keyId, await k.secret(deps, p.company_id).catch(() => null));
+        const secret = keys.get(keyId);
+        if (!secret) { stats.errors++; continue; }
+        const fetched = await getTapCharge(deps.fetch, deps.tapBase, secret, p.tap_charge_id);
+        const r = await confirmFetched(deps, p.payment_id, fetched, k);
+        stats.checked++;
+        if (r?.changed) stats.changed++;
+        else if (p.stuck) stats.stuck++;
+      } catch {
+        stats.errors++;
+      }
     }
   }
   deps.log?.('pay_reconcile', stats);

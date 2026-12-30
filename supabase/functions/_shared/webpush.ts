@@ -95,14 +95,30 @@ export async function vapidAuthorization(endpoint: string, vapid: VapidKeys, now
 
 export type SendResult = { status: number; gone: boolean };
 
+/**
+ * P5-2: only the browsers' push services (same list as app.push_endpoint_ok in the database): https,
+ * no IP literal, no port, no userinfo. Anything else is never contacted (no SSRF from push-send).
+ */
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^[a-z0-9-]+(\.[a-z0-9-]+)*\.push\.services\.mozilla\.com$/, /^web\.push\.apple\.com$/,
+  /^[a-z0-9-]+(\.[a-z0-9-]+)*\.notify\.windows\.com$/];
+export function pushEndpointOk(endpoint: string): boolean {
+  if (typeof endpoint !== 'string' || endpoint.length > 1000 || !/^https:\/\/[^\s]+$/.test(endpoint)) return false;
+  let url: URL;
+  try { url = new URL(endpoint); } catch { return false; }
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) return false;
+  // the raw authority must be exactly the host (no "user@", no ":443")
+  const authority = endpoint.slice(8).split(/[/?#]/)[0];
+  if (authority !== url.hostname) return false;
+  return PUSH_HOSTS.some((re) => re.test(url.hostname));
+}
+
 /** Sends one push. `gone` = the subscription no longer exists (404/410): delete it. */
 export async function sendPush(
   fetchFn: (input: string, init?: RequestInit) => Promise<Response>,
   sub: PushSubscription, payload: unknown, vapid: VapidKeys,
   opts: { ttl?: number; urgency?: 'very-low' | 'low' | 'normal' | 'high'; topic?: string } = {},
 ): Promise<SendResult> {
-  const url = new URL(sub.endpoint);
-  if (url.protocol !== 'https:') throw new Error('bad_endpoint');
+  if (!pushEndpointOk(sub.endpoint)) throw new Error('bad_endpoint');
   const body = await encryptPayload(enc.encode(JSON.stringify(payload)), sub);
   const headers: Record<string, string> = {
     Authorization: await vapidAuthorization(sub.endpoint, vapid),

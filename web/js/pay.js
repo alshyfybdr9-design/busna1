@@ -150,15 +150,24 @@ export async function viewInvoice(id, { note = null } = {}) {
 }
 
 /** Opens the Tap page for this invoice. The server decides the amount (R-70). */
-async function startPayment(inv, btn) {
+function startPayment(inv, btn) {
+  return openTapPayment({ invoice_id: inv.id }, btn, () => { location.hash = `#/parent/invoice/${inv.id}`; viewInvoice(inv.id); });
+}
+
+/**
+ * pay-create, then the one full-page navigation of the app: to the checked Tap URL. Also used by the
+ * company owner for the platform's invoices (body.kind = 'platform', stage 6). onPaid runs when the
+ * server says the invoice is already paid.
+ */
+export async function openTapPayment(body, btn, onPaid) {
   setBusy(btn, true, P.redirecting);
   try {
-    const r = await ctx.functions('pay-create', { invoice_id: inv.id });
-    if (r?.status === 'paid') { location.hash = `#/parent/invoice/${inv.id}`; viewInvoice(inv.id); return; }
+    const r = await ctx.functions('pay-create', body);
+    if (r?.status === 'paid') { await onPaid(); return; }
     if (!r?.url || !payUrlAllowed(r.url)) throw new Error('pay_unavailable');
     location.assign(r.url);
   } catch (ex) {
-    setBusy(btn, false);
+    if (btn.isConnected) setBusy(btn, false);
     toast(errorText(ex?.code ? ex : 'pay_unavailable'), { danger: true });
   }
 }

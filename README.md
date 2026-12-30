@@ -80,6 +80,24 @@ npm run serve                 # http://127.0.0.1:8080/index.html?demo=1
   trip events (400 days), messages (365), notifications (180), audit logs (730), old invites and stale
   push subscriptions (docs/security.md F-11).
 
+## Platform owner panel (stage 6)
+
+- The platform admin (row in `platform_admins`) gets the «مالك المنصة» panel: الشركات · الباقات ·
+  الاشتراكات · الفواتير · السجل. It shows **counts only** (students, buses, trips this month, active
+  parents) and company billing: never a child, parent, message, location or parent payment.
+- A new company is created with an owner invite (the owner's phone, 7 days, accepted after phone
+  sign-in, like staff invites) and a trial. Suspend / reactivate, subscription changes and invoice
+  cancels need a reason and are written to the platform log.
+- Subscription state is computed: trial, active (paid until today or later), past due (inside the grace
+  days), expired, suspended, canceled. When expired / suspended / canceled the company cannot add
+  students, buses, trips or fee invoices, and the plan's student / bus limits always apply. Nothing
+  safety-related is ever blocked: running trips, boarding / drop-off, ending trips, alerts, tracking and
+  the parents' screens keep working.
+- Platform invoices are priced from the plan on the server. The company owner pays them with Tap using
+  the **platform's** Tap key (same pay-create / webhook / status / reconcile functions, `kind: platform`;
+  same signature, re-fetch and live-mode checks). A captured payment marks the invoice paid and moves
+  the company's paid-until date to the end of the invoice period.
+
 ## Before go-live (owner checklist)
 
 Create everything below **by name** in the Supabase dashboard. Never put the values in the repo or in chat.
@@ -91,6 +109,10 @@ Create everything below **by name** in the Supabase dashboard. Never put the val
   and it also verifies its webhooks. Use the company's UUID from the `companies` table. A company
   without this secret sees «الدفع مو متاح» and cannot take payments. A company that should run in Tap
   **test** mode (staging only) needs `update companies set tap_live_mode = false where id = '<uuid>';`.
+- `tap_secret_platform`: the **platform's own** Tap secret key (`sk_live_…`). Companies pay their
+  باصنا subscription invoices with it, and it verifies those webhooks. Without it «سداد الفاتورة» shows
+  «الدفع مو متاح». The platform's Tap mode is `app_settings.platform_tap_live_mode` (default **live**;
+  only a staging project sets it to `false`).
 - `project_url`: `https://<project-ref>.supabase.co` (pg_cron calls the edge functions there).
 - `cron_secret`: random, 32+ bytes. The same value as the `CRON_SECRET` edge secret below.
 
@@ -129,6 +151,9 @@ supabase db push                                          # migrations
     functions also send it on every charge.
   - Set allowed domains to the production domain only.
   - Keep live keys in the production project only.
+  - The same for the platform's own Tap account (`tap_secret_platform`): webhook URL and allowed domains.
+- Make yourself platform admin once, in the SQL editor:
+  `insert into platform_admins(user_id) select id from auth.users where phone = '9665XXXXXXXX';`
 
 **Supabase settings** (full list in `docs/security.md` §4):
 - Auth:

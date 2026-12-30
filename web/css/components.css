@@ -2229,3 +2229,347 @@ a.sync-pill:active { opacity: 0.7; }
 
 .topbar__brand-text { display: none; }
 @media (min-width: 1024px) { .topbar__brand-text { display: inline; } }
+
+/* =========================================================================
+   27. Messages (chat): bubbles, day separators, composer, two-pane layout,
+       closed state, unread markers, "add to home screen" card
+   RTL rule: MY messages sit on the END side (left in RTL), the other side's
+   on the START side (right), like Messages/WhatsApp in Arabic.
+   Works whatever the DOM order of bubble and spacer is.
+   ========================================================================= */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block: var(--space-2);
+}
+
+.chat .chat__msg {
+  display: flex;
+  align-items: flex-end;
+  gap: 0;
+  justify-content: flex-start;          /* theirs → start (right in RTL) */
+}
+.chat .chat__msg--mine { justify-content: flex-end; }  /* mine → end (left in RTL) */
+.chat .chat__msg > .grow { display: none; }  /* spacer from JS not needed */
+
+/* a little more room when the sender changes */
+.chat .chat__msg + .chat__msg:not(.chat__msg--mine),
+.chat .chat__msg--mine + .chat__msg:not(.chat__msg--mine),
+.chat .chat__msg:not(.chat__msg--mine) + .chat__msg--mine { margin-block-start: var(--space-2); }
+.chat .chat__msg--mine + .chat__msg--mine { margin-block-start: 0; }
+
+.chat .chat__bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-inline-size: min(78%, 560px);
+  min-inline-size: 64px;
+  padding: 8px 14px 6px;
+  border-radius: 20px;
+  border-end-start-radius: 6px;          /* tail corner on the start side */
+  background: var(--color-bubble-theirs);
+  color: var(--color-on-bubble-theirs);
+  box-shadow: inset 0 0 0 1px var(--color-bubble-theirs-border);
+  font-size: var(--text-body);
+  line-height: var(--leading-snug);
+}
+.chat .chat__bubble--mine {
+  border-end-start-radius: 20px;
+  border-end-end-radius: 6px;            /* tail corner on the end side */
+  background: var(--color-bubble-mine);
+  color: var(--color-on-bubble-mine);
+  box-shadow: none;
+}
+
+.chat__text {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.5;
+  unicode-bidi: plaintext;               /* each line takes its own direction (Arabic / English) */
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chat .chat__meta {
+  font-size: var(--text-caption);
+  line-height: 1.4;
+  color: var(--color-bubble-theirs-meta);
+  font-variant-numeric: tabular-nums;
+}
+.chat .chat__bubble--mine .chat__meta { color: var(--color-on-bubble-mine); }
+
+/* Sending (temporary id): full contrast; the meta line says «جاري الإرسال» */
+.chat .chat__bubble[data-id^="tmp-"] { box-shadow: 0 0 0 2px var(--color-primary-soft); }
+/* Failed: the meta becomes a retry button inside the bubble */
+.chat .chat__bubble:has(> button.chat__meta) {
+  box-shadow: 0 0 0 2px var(--color-danger);
+}
+.chat .chat__bubble > button.chat__meta {
+  --btn-bg: transparent;
+  --btn-fg: currentColor;
+  --btn-bg-pressed: rgba(0, 0, 0, 0.12);
+  align-self: flex-start;
+  min-block-size: var(--tap-min);
+  margin-block: -6px -4px;
+  margin-inline: -8px;
+  padding-inline: 8px;
+  gap: 4px;
+  font-size: var(--text-footnote);
+  font-weight: var(--weight-semibold);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.chat .chat__bubble > button.chat__meta .icon { --icon-size: 16px; }
+
+/* Day separator: small centered pill */
+.chat .chat__day {
+  align-self: center;
+  margin-block: var(--space-3) var(--space-1);
+  padding: 3px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-fill);
+  color: var(--color-text-secondary);
+  font-size: var(--text-footnote);
+  font-weight: var(--weight-semibold);
+  text-align: center;
+}
+.chat .chat__day:first-child { margin-block-start: 0; }
+
+/* System notice inside the thread (e.g. conversation closed / reopened) */
+.chat__notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: center;
+  max-inline-size: 90%;
+  margin-block: var(--space-2);
+  font-size: var(--text-footnote);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+.chat__notice .icon { --icon-size: 16px; }
+
+/* ---------- Composer (docked: put it in .action-bar on phones) ---------- */
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.composer .composer__field {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.composer .composer__field > .grow { flex: 1 1 auto; min-inline-size: 0; }
+
+.composer .composer__input {
+  display: block;
+  inline-size: 100%;
+  min-block-size: var(--tap-min);
+  max-block-size: 150px;               /* ~5 lines, JS grows it up to here */
+  padding: 10px 16px;
+  border-radius: 22px;
+  background: var(--color-card);
+  line-height: 1.4;
+  resize: none;
+  overflow-y: auto;
+  field-sizing: content;                /* grows by itself where supported */
+}
+.composer .composer__input:focus,
+.composer .composer__input:focus-visible { border-radius: 22px; }
+
+.composer .composer__send {
+  flex: none;
+  min-block-size: var(--tap-min);
+  min-inline-size: var(--tap-min);
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-pill);
+}
+.composer .composer__send.btn--icon { padding: 0; inline-size: var(--tap-min); }
+.composer .composer__send:disabled {
+  --btn-bg: var(--color-fill);
+  --btn-fg: var(--color-text-secondary);
+  opacity: 1;                           /* grey, readable, not faded blue */
+}
+
+.composer .composer__counter { text-align: end; }
+
+/* "Don't write health information here" hint under the composer */
+.composer .composer__note {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  font-size: var(--text-footnote);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+.composer .composer__note .icon { --icon-size: 16px; margin-block-start: 1px; }
+
+/* Why sending is off (offline, conversation closed) */
+.composer .composer__reason {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-input);
+  background: var(--color-fill);
+  color: var(--color-text);
+  font-size: var(--text-subhead);
+  font-weight: var(--weight-medium);
+  text-align: center;
+}
+.composer .composer__reason[hidden] { display: none; }
+
+/* Closed / blocked: the field steps back, the reason stays readable */
+.composer:has(.composer__input:disabled) .composer__field,
+.composer--closed .composer__field { opacity: 0.5; }
+.composer--closed .composer__field { pointer-events: none; }
+
+/* In-card composer (owner thread): hairline above, no bar */
+.chat-pane .composer { padding-block-start: var(--space-3); border-block-start: var(--hairline) solid var(--color-border); }
+.chat-pane .composer .composer__input { background: var(--color-bg); }
+
+/* Parent thread page: keep the last bubble above the docked composer */
+[data-chat="parent"] .chat-thread { padding-block-end: var(--space-2); }
+
+/* ---------- Unread markers in conversation lists ---------- */
+.unread-dot {
+  flex: none;
+  display: inline-block;
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+.list-row--unread .list-row__title { font-weight: var(--weight-semibold); }
+.list-row--unread .list-row__subtitle { color: var(--color-text); }
+/* Selected conversation in the owner list */
+.list-row[aria-current="true"],
+.list-row[aria-current="page"] { background: var(--color-primary-soft); }
+.list-row[aria-current="true"] .list-row__subtitle,
+.list-row[aria-current="page"] .list-row__subtitle { color: var(--color-on-primary-soft); }
+
+/* ---------- Owner: two panes (list | thread), full height on desktop ----------
+   <div class="chat-layout">
+     <aside class="chat-layout__list">…segmented + list…</aside>
+     <section class="card chat-pane">
+       <header class="chat-pane__head">…name, children, actions…</header>
+       <div class="chat-pane__body">…banner + .chat…</div>
+       …composer…
+     </section>
+   </div> */
+.chat-layout { display: grid; gap: var(--space-4); }
+
+.chat-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.chat-pane__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-block-end: var(--hairline) solid var(--color-border);
+}
+.chat-pane__body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  padding: var(--space-3) var(--space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.chat-pane > .composer,
+.chat-pane__foot { padding: var(--space-3) var(--space-4) var(--space-4); }
+
+@media (min-width: 1024px) {
+  .chat-layout {
+    /* list on the start side (right in RTL), thread fills the rest */
+    grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+    align-items: stretch;
+    block-size: calc(100dvh - var(--chat-layout-offset, 190px) - var(--safe-bottom));
+    min-block-size: 480px;
+  }
+  .chat-layout__list {
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-inline-end: 2px;
+  }
+  .chat-layout .chat-pane { min-block-size: 0; block-size: 100%; }
+  /* composer stays at the bottom of the pane while the body scrolls */
+  .chat-layout .chat-pane > .composer { flex: none; }
+}
+
+/* ---------- "Add to home screen" steps (parent, iPhone Safari) ---------- */
+.install-card { display: flex; flex-direction: column; gap: var(--space-3); }
+.install-card__head { display: flex; align-items: center; gap: var(--space-3); }
+.install-card__icon {
+  flex: none;
+  inline-size: 52px;
+  block-size: 52px;
+  border-radius: 12px;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), var(--shadow-1);
+}
+.install-card__title { font-size: var(--text-headline); font-weight: var(--weight-semibold); line-height: var(--leading-snug); }
+.install-card__text { font-size: var(--text-subhead); color: var(--color-text-secondary); }
+
+.install-steps {
+  list-style: none;
+  counter-reset: step;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  overflow: hidden;
+}
+.install-steps > li {
+  counter-increment: step;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: 52px;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-callout);
+  line-height: var(--leading-snug);
+}
+.install-steps > li + li { border-block-start: var(--hairline) solid var(--color-border); }
+.install-steps > li::before {
+  content: counter(step);
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: var(--text-footnote);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+.install-steps__text { flex: 1 1 auto; min-inline-size: 0; }
+/* The real Safari control, drawn inline so the parent recognises it */
+.install-steps__key {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 9px;
+  background: var(--color-card);
+  color: var(--color-primary-text);
+  box-shadow: var(--shadow-1), inset 0 0 0 0.5px var(--color-border);
+}
+.install-steps__key .icon { --icon-size: 20px; }
+.install-steps strong { font-weight: var(--weight-semibold); }

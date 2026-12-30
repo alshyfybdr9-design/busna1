@@ -1,6 +1,6 @@
 // App shell: hash router, sign-in (Saudi phone + OTP), role-based home.
 // Parent screens live in parent.js (stage 2), crew screens in crew.js (stage 3a), the company
-// dashboard in owner.js (stage 3b). The platform home is still a placeholder. All text comes from copy.js (UX). Data is only ever inserted with textContent (R-90).
+// dashboard in owner.js (stage 3b), the platform owner panel in platform.js (stage 6). All text comes from copy.js (UX). Data is only ever inserted with textContent (R-90).
 import { t, fill, seconds } from './copy.js';
 import { h, clear, normalizeDigits, digitsOnly, normalizeSaudiPhone, formatPhoneLocal, formatDate } from './util.js';
 import { getBackend, clearLocalAppData, ApiError } from './supabase.js';
@@ -11,6 +11,7 @@ import {
 import { initParent, routeParent, leaveScreen, applyTheme, resetParentCache } from './parent.js';
 import { initCrew, routeCrew, leaveCrew, resetCrew } from './crew.js';
 import { initOwner, routeOwner, leaveOwner, resetOwner } from './owner.js';
+import { initPlatform, routePlatform, leavePlatform, resetPlatform } from './platform.js';
 import { signOutPush, syncPush } from './push.js';
 
 const ROLE_KEY = 'busna.role';
@@ -256,7 +257,7 @@ function viewStaffInvites(invites) {
       } catch (ex) { setBusy(decline, false); toast(errorText(ex), { danger: true }); }
     });
     return h('section', { class: 'card stack' },
-      h('div', { class: 'row' }, h('span', { class: 'list-row__icon list-row__icon--soft', 'aria-hidden': 'true' }, icon(inv.role === 'staff' ? 'i-users' : 'i-bus')),
+      h('div', { class: 'row' }, h('span', { class: 'list-row__icon list-row__icon--soft', 'aria-hidden': 'true' }, icon(['staff', 'owner'].includes(inv.role) ? 'i-users' : 'i-bus')),
         h('h2', { class: 'text-title-3' }, fill(SI.body, { company: inv.company_name, role: SI.roleAs[inv.role] || '' }))),
       h('p', { class: 'text-subhead text-secondary' }, fill(SI.validUntil, { date: formatDate(inv.expires_at) })),
       h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-shield'), h('span', {}, SI.note)),
@@ -284,29 +285,6 @@ function viewRolePicker(homes) {
       listGroup({ rows }))));
 }
 
-/** Placeholder for the platform home until its screens are built. */
-async function viewRoleHome(home) {
-  if (!state.session) {
-    try { await loadSession(); } catch (ex) { renderError(ex, () => viewRoleHome(home)); return; }
-  }
-  const s = state.session;
-  if (!homesOf(s).includes(home)) { location.hash = '#/home'; return; }
-  const signOut = h('button', { class: 'btn btn--danger-plain btn--block', type: 'button' }, icon('i-logout'),
-    h('span', {}, t.parent.settings.signOut));
-  signOut.addEventListener('click', doSignOut);
-  const switchRole = homesOf(s).length > 1
-    ? h('a', { class: 'btn btn--plain btn--block', href: '#/switch-role' }, t.parent.settings.switchRole) : null;
-  render(
-    compactTopbar(t.app.name),
-    h('main', { class: 'page', 'data-home': home },
-      h('div', { class: 'stack stack--lg' },
-        h('div', { class: 'card card--lg stack stack--sm' },
-          h('h1', { class: 'card__title' }, HOME_LABEL[home]()),
-          s.phone ? h('p', { class: 'card__subtitle' }, ltr(formatPhoneLocal(s.phone))) : null),
-        switchRole,
-        signOut)));
-}
-
 async function doSignOut() {
   await resetCrew(); // sends queued crew records if it can, then forgets trip data (R-85)
   await signOutPush(state.backend); // this device stops getting this user's notifications (ux.md §4.18)
@@ -315,6 +293,7 @@ async function doSignOut() {
     clearLocalAppData();
     resetParentCache();
     resetOwner();
+    resetPlatform();
     state.session = null;
     toast(t.auth.signedOut);
     location.hash = '#/signin';
@@ -339,13 +318,13 @@ const ROUTES = {
   '/otp': viewOtp,
   '/home': viewHome,
   '/switch-role': () => { localStorage.removeItem(ROLE_KEY); viewRolePicker(homesOf(state.session || {})); },
-  '/platform': () => viewRoleHome('platform'),
 };
 
 async function route() {
   leaveScreen();
   leaveCrew();
   leaveOwner();
+  leavePlatform();
   const path = (location.hash.replace(/^#/, '').split('?')[0]) || '/home';
   const signedIn = !!(await state.backend.getSession());
   if (!signedIn && !PUBLIC_ROUTES.has(path)) { location.hash = '#/signin'; return; }
@@ -353,6 +332,7 @@ async function route() {
   if (await routeParent(path)) return;
   if (await routeCrew(path)) return;
   if (await routeOwner(path)) return;
+  if (await routePlatform(path)) return;
   (ROUTES[path] || viewHome)();
 }
 
@@ -366,7 +346,7 @@ async function start() {
     return;
   }
   state.backend.onAuthChange((event) => {
-    if (event === 'SIGNED_OUT') { state.session = null; resetParentCache(); resetOwner(); }
+    if (event === 'SIGNED_OUT') { state.session = null; resetParentCache(); resetOwner(); resetPlatform(); }
   });
   const screenCtx = {
     backend: state.backend,
@@ -379,6 +359,7 @@ async function start() {
   initParent(screenCtx);
   initCrew(screenCtx);
   initOwner(screenCtx);
+  initPlatform(screenCtx);
   window.addEventListener('hashchange', route);
   route();
 

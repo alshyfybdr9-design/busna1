@@ -45,7 +45,7 @@ async function coGuardian(c, co, student = co.student) {
 }
 const meta = (pid, inv, co) => JSON.stringify({ payment_id: pid, invoice_id: inv, company_id: co });
 const confirm = (c, pid, charge, status, amount, currency, m) => as(c, 'service',
-  `select public.confirm_tap_charge($1, $2, $3, $4, $5, $6::jsonb, 'ref_1') j`, [pid, charge, status, amount, currency, m]);
+  `select public.confirm_tap_charge($1, $2, $3, $4, $5, $6::jsonb, 'ref_1', true) j`, [pid, charge, status, amount, currency, m]);
 const age = (c, pid, mins = 40) => one(c, `update public.payments set updated_at = now() - make_interval(mins => $2) where id = $1 returning id`, [pid, mins]);
 
 // ------------------------------------------------------------------------------ who may call what
@@ -104,7 +104,7 @@ t('R-71/R-76 Tap secret, charge context, attach and confirm are service_role onl
         [`select public.pay_tap_secret($1)`, [A.id]],
         [`select public.pay_charge_context($1)`, [pid]],
         [`select public.attach_tap_charge($1, 'chg_ATTACKER1')`, [pid]],
-        [`select public.confirm_tap_charge($1, 'chg_ATTACKER1', 'CAPTURED', 35000, 'SAR', $2::jsonb)`, [pid, meta(pid, inv, A.id)]],
+        [`select public.confirm_tap_charge($1, 'chg_ATTACKER1', 'CAPTURED', 35000, 'SAR', $2::jsonb, null, true)`, [pid, meta(pid, inv, A.id)]],
         [`select count(*) from vault.decrypted_secrets`, []],
       ]) {
         const r = await probe(c, uid, sql, args);
@@ -377,8 +377,8 @@ t('owner discount abuse: negative, equal/over the amount, huge, no reason, on pa
     const ok = (await as(c, A.owner, `select public.discount_invoice($1, 5000, 'خصم الأخ الثاني') j`, [inv])).rows[0].j;
     assert.deepEqual([ok.subtotal_halalas, ok.discount_halalas, ok.amount_halalas], [35000, 5000, 30000]);
     // a second discount replaces the first (never stacks below zero)
-    const again = (await as(c, A.owner, `select public.discount_invoice($1, 34999, 'منحة') j`, [inv])).rows[0].j;
-    assert.equal(again.amount_halalas, 1);
+    const again = (await as(c, A.owner, `select public.discount_invoice($1, 34900, 'منحة') j`, [inv])).rows[0].j;
+    assert.equal(again.amount_halalas, 100, 'a discount leaving exactly 1.00 SAR is allowed');
     assert.equal((await one(c, `select count(*)::int n from public.audit_log where action='invoice.discount' and entity_id=$1`, [inv])).n, 2);
     // an open Tap page blocks it
     const inv2 = await invoice(c, A);
@@ -448,5 +448,168 @@ t('payment notifications reach the payer only, never the other guardian or anoth
     const n = await one(c, `select count(*) filter (where user_id=$2)::int payer, count(*) filter (where user_id=$3)::int mom
                               from public.notifications where kind='payment_failed' and data->>'invoice_id'=$1`, [inv, A.parent, mom.user]);
     assert.deepEqual(n, { payer: 1, mom: 0 });
+  });
+});
+
+// ============================================================================== round 4 (0400)
+t('P4-10 rule: a discount must leave at least 1.00 SAR (100 halalas); a full waiver is cancel_invoice (with a reason)', async () => {
+  await tx(async (c) => {
+    const { A } = await twoCompanies(c);
+    const inv = await invoice(c, A);
+    for (const d of [34901, 34950, 34999]) {
+      const r = await probe(c, A.owner, `select public.discount_invoice($1, $2, 'منحة كاملة')`, [inv, d]);
+      assert.match(r.error || 'ok', /discount_too_big/, `discount ${d} leaves ${35000 - d} halalas (below Tap's minimum)`);
+    }
+    assert.ok((await probe(c, A.owner, `select public.discount_invoice($1, 34900, 'منحة')`, [inv])).ok);
+    assert.ok((await probe(c, A.owner, `select public.cancel_invoice($1, 'إعفاء كامل')`, [inv])).ok, 'waiver = cancel');
+  });
+});
+
+t('P4-1 (note b): a stale payment is never reused, cannot get a charge, and a late capture on its old page ends refund_due', async () => {
+  await tx(async (c) => {
+    const { A } = await twoCompanies(c);
+    const mom = await coGuardian(c, A);
+    const inv = await invoice(c, A);
+    // (1) stale payment WITHOUT a charge: the discount makes it unusable at once
+    const p0 = (await as(c, A.parent, `select public.create_payment($1) id`, [inv])).rows[0].id;
+    assert.ok((await as(c, A.owner, `select public.discount_invoice($1, 5000, 'خصم أخوة')`, [inv])).ok);
+    const att = await as(c, 'service', `select public.attach_tap_charge($1, 'chg_STALE00001')`, [p0]);
+    assert.match(att.error || '', /charge_mismatch/, 'a Tap charge was attached to a payment of the old amount');
+    const p1 = (await as(c, A.parent, `select public.create_payment($1) id`, [inv])).rows[0].id;
+    assert.notEqual(p1, p0);
+    assert.equal((await one(c, `select amount_halalas a from public.payments where id=$1`, [p1])).a, 30000);
+    // (2) stale payment WITH a charge (page opened, then > 30 min, then a second discount)
+    await as(c, 'service', `select public.attach_tap_charge($1, 'chg_OLDPAGE001')`, [p1]);
+    assert.match((await probe(c, mom.user, `select public.create_payment($1)`, [inv])).error || '', /payment_pending/, 'co-guardian not told a page is open');
+    await age(c, p1);
+    assert.ok((await as(c, A.owner, `select public.discount_invoice($1, 10000, 'خصم إضافي')`, [inv])).ok);
+    const p2 = (await as(c, mom.user, `select public.create_payment($1) id`, [inv])).rows[0].id;
+    assert.equal((await one(c, `select amount_halalas a from public.payments where id=$1`, [p2])).a, 25000);
+    // the new payment pays the invoice; the old page is paid later anyway -> refund_due, never a second "paid"
+    const r2 = (await confirm(c, p2, 'chg_NEWPAGE001', 'CAPTURED', 25000, 'SAR', meta(p2, inv, A.id))).rows[0].j;
+    assert.equal(r2.invoice_status, 'paid');
+    const r1 = (await confirm(c, p1, 'chg_OLDPAGE001', 'CAPTURED', 30000, 'SAR', meta(p1, inv, A.id))).rows[0].j;
+    assert.equal(r1.status, 'refund_due');
+    // and the other order: the old page first -> refund_due, invoice still due and payable
+    const inv2 = await invoice(c, A);
+    const q1 = (await as(c, A.parent, `select public.create_payment($1) id`, [inv2])).rows[0].id;
+    await as(c, 'service', `select public.attach_tap_charge($1, 'chg_OLDPAGE002')`, [q1]);
+    await age(c, q1);
+    await as(c, A.owner, `select public.discount_invoice($1, 5000, 'خصم أخوة')`, [inv2]);
+    const x = (await confirm(c, q1, 'chg_OLDPAGE002', 'CAPTURED', 35000, 'SAR', meta(q1, inv2, A.id))).rows[0].j;
+    assert.deepEqual([x.status, x.invoice_status], ['refund_due', 'due']);
+    assert.ok((await probe(c, mom.user, `select public.create_payment($1)`, [inv2])).ok, 'a refund_due payment still blocks the invoice');
+    assert.equal((await one(c, `select count(*)::int n from public.payments where invoice_id=$1 and status='captured'`, [inv])).n, 1);
+  });
+});
+
+t('refund_due + mark_payment_refunded: owner only, only for an open refund, once, audited; refunds readable by managers only', async () => {
+  await tx(async (c) => {
+    const { A, B, admin } = await twoCompanies(c);
+    const inv = await invoice(c, A);
+    const pid = (await as(c, A.parent, `select public.create_payment($1) id`, [inv])).rows[0].id;
+    await as(c, 'service', `select public.attach_tap_charge($1, 'chg_REFUND0001')`, [pid]);
+    await age(c, pid);
+    await as(c, A.owner, `select public.cancel_invoice($1, 'انسحب الطالب')`, [inv]);
+    await confirm(c, pid, 'chg_REFUND0001', 'CAPTURED', 35000, 'SAR', meta(pid, inv, A.id));
+    for (const uid of [A.staff, A.parent, A.driver, B.owner, admin]) {
+      assert.match((await probe(c, uid, `select public.mark_payment_refunded($1, 'تم الرد')`, [pid])).error || '', /not_found/);
+    }
+    assert.match((await probe(c, A.owner, `select public.mark_payment_refunded($1, 'x')`, [pid])).error || '', /invalid_input/);
+    assert.ok((await as(c, A.owner, `select public.mark_payment_refunded($1, 'تم الرد من لوحة Tap')`, [pid])).ok);
+    assert.match((await probe(c, A.owner, `select public.mark_payment_refunded($1, 'مرة ثانية')`, [pid])).error || '', /invalid_state/);
+    assert.equal((await one(c, `select count(*)::int n from public.audit_log where action='payment.refund' and entity_id=$1`, [pid])).n, 1);
+    assert.equal((await as(c, A.owner, `select public.owner_invoice($1) j`, [inv])).rows[0].j.needs_refund, false);
+    // a normal captured payment is not "refundable" through this path
+    const inv2 = await invoice(c, A);
+    const p2 = (await as(c, A.parent, `select public.create_payment($1) id`, [inv2])).rows[0].id;
+    await confirm(c, p2, 'chg_NORMAL0001', 'CAPTURED', 35000, 'SAR', meta(p2, inv2, A.id));
+    assert.match((await probe(c, A.owner, `select public.mark_payment_refunded($1, 'رد')`, [p2])).error || '', /invalid_state/);
+    // payment_refunds: managers of A read; parent and B see nothing; nobody writes
+    const cnt = async (uid) => (await probe(c, uid, `select count(*)::int n from public.payment_refunds`)).rows[0].n;
+    assert.deepEqual([await cnt(A.staff), await cnt(A.parent), await cnt(B.owner)], [1, 0, 0]);
+    for (const uid of [A.owner, A.staff]) {
+      assert.equal((await probe(c, uid, `insert into public.payment_refunds(company_id, payment_id, note) values ($1,$2,'abc')`, [A.id, p2])).ok, false);
+      assert.equal((await probe(c, uid, `delete from public.payment_refunds`)).ok, false);
+    }
+  });
+});
+
+t('P4-5 pay_status_check: family only; 60 checks per 10 min per user; Tap at most once per 10 s per payment', async () => {
+  await tx(async (c) => {
+    const { A, B } = await twoCompanies(c);
+    const inv = await invoice(c, A);
+    const pid = (await as(c, A.parent, `select public.create_payment($1) id`, [inv])).rows[0].id;
+    for (const uid of [A.parent2, B.parent, A.owner]) {
+      assert.match((await probe(c, uid, `select public.pay_status_check($1)`, [pid])).error || '', /not_found/);
+    }
+    assert.equal((await as(c, A.parent, `select public.pay_status_check($1) b`, [pid])).rows[0].b, false, 'Tap asked without a charge');
+    await as(c, 'service', `select public.attach_tap_charge($1, 'chg_STATUS0001')`, [pid]);
+    const answers = [];
+    for (let i = 0; i < 5; i++) answers.push((await as(c, A.parent, `select public.pay_status_check($1) b`, [pid])).rows[0].b);
+    assert.deepEqual(answers, [true, false, false, false, false]);
+    let last;
+    for (let i = 0; i < 60; i++) last = await as(c, A.parent, `select public.pay_status_check($1) b`, [pid]);
+    assert.match(last.error || '', /rate_limited/, 'no per-user limit on pay-status');
+  });
+});
+
+t('P4-6 live/test mode: a key of the other mode is refused; a charge of the other mode, or without live_mode, never settles a live company', async () => {
+  await tx(async (c) => {
+    const { A } = await twoCompanies(c);
+    const set = (k) => one(c, `insert into vault.secrets(name, secret) values ('tap_secret_' || $1, $2) returning id`, [A.id, k]);
+    await one(c, `delete from vault.secrets where name = 'tap_secret_' || $1 returning 1`, [A.id]);
+    await set('sk_test_fake_for_this_test');
+    assert.match((await as(c, 'service', `select public.pay_tap_secret($1)`, [A.id])).error || '', /tap_key_mode/);
+    await one(c, `update public.companies set tap_live_mode = false where id=$1 returning id`, [A.id]);
+    assert.ok((await as(c, 'service', `select public.pay_tap_secret($1)`, [A.id])).ok);
+    await one(c, `update vault.secrets set secret = 'sk_live_fake_for_this_test' where name = 'tap_secret_' || $1 returning id`, [A.id]);
+    assert.match((await as(c, 'service', `select public.pay_tap_secret($1)`, [A.id])).error || '', /tap_key_mode/);
+    await one(c, `update public.companies set tap_live_mode = true where id=$1 returning id`, [A.id]);
+    // clients cannot flip the mode
+    for (const uid of [A.owner, A.staff]) {
+      assert.equal((await probe(c, uid, `update public.companies set tap_live_mode = false where id='${A.id}'`)).rowCount ?? 0, 0);
+    }
+    const inv = await invoice(c, A);
+    const pid = (await as(c, A.parent, `select public.create_payment($1) id`, [inv])).rows[0].id;
+    const m = meta(pid, inv, A.id);
+    const test = await as(c, 'service', `select public.confirm_tap_charge($1,'chg_MODE000001','CAPTURED',35000,'SAR',$2::jsonb,null,false) j`, [pid, m]);
+    assert.equal(test.rows[0].j.ok, false, 'a test-mode charge paid a live company invoice');
+    const unknown = await as(c, 'service', `select public.confirm_tap_charge($1,'chg_MODE000001','CAPTURED',35000,'SAR',$2::jsonb,null,null) j`, [pid, m]);
+    assert.equal(unknown.rows[0].j.ok, false, 'a charge without live_mode settles a live company (fail-open)');
+  });
+});
+
+t('P4-4/P4-7 pay_due_rechecks is service_role only, expires charge-less payments after 30 min, lists only pending charges', async () => {
+  await tx(async (c) => {
+    const { A } = await twoCompanies(c);
+    for (const uid of [A.owner, A.parent]) {
+      assert.match((await probe(c, uid, `select public.pay_due_rechecks(50)`)).error || '', /permission denied/);
+      assert.match((await probe(c, uid, `select public.pay_claim_charge($1)`, [A.id])).error || '', /permission denied/);
+    }
+    const inv = await invoice(c, A);
+    const p0 = (await as(c, A.parent, `select public.create_payment($1) id`, [inv])).rows[0].id;
+    await one(c, `update public.payments set created_at = now() - interval '31 minutes' where id=$1 returning id`, [p0]);
+    const r = (await as(c, 'service', `select public.pay_due_rechecks(50) j`)).rows[0].j;
+    assert.ok(r.expired >= 1);
+    assert.equal((await one(c, `select status from public.payments where id=$1`, [p0])).status, 'canceled');
+    assert.ok(!JSON.stringify(r).match(/sk_|secret|phone|full_name/));
+    // an expired payment that Tap captures after all (webhook) still lands as refund_due or paid, never lost
+    const late = (await confirm(c, p0, 'chg_LATE0000X1', 'CAPTURED', 35000, 'SAR', meta(p0, inv, A.id))).rows[0].j;
+    assert.ok(late.ok && ['captured', 'refund_due'].includes(late.status), JSON.stringify(late));
+  });
+});
+
+t('P4-9 invoice numbers count per company; clients cannot touch the counter', async () => {
+  await tx(async (c) => {
+    const { A, B } = await twoCompanies(c);
+    const a1 = await invoice(c, A); const a2 = await invoice(c, A); const b1 = await invoice(c, B);
+    const no = async (id) => (await one(c, `select invoice_no n from public.fee_invoices where id=$1`, [id])).n;
+    assert.equal(Number(await no(a2)) - Number(await no(a1)), 1);
+    assert.ok(Number(await no(b1)) <= 1003, 'B\'s numbers reveal A\'s volume');
+    for (const uid of [A.owner, A.staff]) {
+      const r = await probe(c, uid, `update public.companies set last_invoice_no = 1 where id='${A.id}'`);
+      assert.ok(!r.ok || r.rowCount === 0);
+    }
   });
 });

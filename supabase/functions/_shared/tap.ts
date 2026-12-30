@@ -38,6 +38,7 @@ export type ChargeContext = {
   invoice_no: number;
   invoice_amount_halalas?: number;   // the invoice's CURRENT amount (P4-1)
   live_mode?: boolean;               // the company's expected Tap mode (P4-6)
+  kind?: 'platform';                 // stage 6: a company paying the platform's invoice
   payer_name: string;
   payer_phone: string | null;
 };
@@ -132,12 +133,13 @@ export function chargeRequest(ctx: ChargeContext, redirectUrl: string, webhookUr
     threeDSecure: true,
     save_card: false,
     customer_initiated: true,
-    description: `Busna invoice ${ctx.invoice_no}`,      // no child name goes to Tap
-    metadata: { payment_id: ctx.payment_id, invoice_id: ctx.invoice_id, company_id: ctx.company_id },
+    description: ctx.kind === 'platform' ? `Busna platform invoice P-${ctx.invoice_no}` : `Busna invoice ${ctx.invoice_no}`,  // no child name goes to Tap
+    metadata: { payment_id: ctx.payment_id, invoice_id: ctx.invoice_id, company_id: ctx.company_id,
+                ...(ctx.kind === 'platform' ? { kind: 'platform' } : {}) },
     reference: { transaction: ctx.payment_id, order: String(ctx.invoice_no) },
     receipt: { email: false, sms: false },
     customer: {
-      first_name: (ctx.payer_name || 'ولي أمر').slice(0, 40),
+      first_name: (ctx.payer_name || (ctx.kind === 'platform' ? 'صاحب الشركة' : 'ولي أمر')).slice(0, 40),
       ...(phone ? { phone: { country_code: '966', number: phone } } : {}),
     },
     source: { id: 'src_all' },
@@ -160,7 +162,10 @@ export function chargeMatches(charge: TapCharge, ctx: ChargeContext): string | n
   if (amount !== ctx.amount_halalas) return 'amount';
   const m = charge.metadata || {};
   if (m.payment_id !== ctx.payment_id || m.invoice_id !== ctx.invoice_id || m.company_id !== ctx.company_id) return 'metadata';
-  if (typeof charge.live_mode === 'boolean' && typeof ctx.live_mode === 'boolean' && charge.live_mode !== ctx.live_mode) return 'live_mode';
+  if ((ctx.kind === 'platform') !== (m.kind === 'platform')) return 'metadata';   // a charge of one kind never settles the other
+  // P5-3: fail closed for a live company (Tap must say live_mode: true); a test company refuses a live charge
+  if (ctx.live_mode === true && charge.live_mode !== true) return 'live_mode';
+  if (ctx.live_mode === false && charge.live_mode === true) return 'live_mode';
   return null;
 }
 

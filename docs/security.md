@@ -141,6 +141,7 @@ Notation: **MUST** = release blocker. Each line names how it is tested (`[test: 
 - **R-92** Service worker caches **only static assets** (HTML shell, JS, CSS, icons, fonts) from same origin. Never cache Supabase REST/RPC/Auth responses, never cache map positions. Cache name versioned; old caches deleted on activate.
 - **R-93** No secrets in the client: only Supabase URL + anon (publishable) key from `config.js` (git-ignored; `config.example.js` committed with placeholders). Never `service_role`, Tap secret key, or Vault keys.
 - **R-94** Logout: `supabase.auth.signOut()`, clear localStorage/IndexedDB app data and offline queue, `caches` keeps only static.
+- **R-98** Web Push: subscriptions are per user and unreadable by clients; endpoints are accepted only on known push-service hosts (`fcm.googleapis.com`, `*.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com`), https, no IP literal, port or userinfo; payloads carry fixed wording, the child's first name at most, and in-app `#/…` links only; only `deliver_after <= now()` notifications are pushed. [test: 15-messages-push, 16-push-edge]
 - **R-95** Input validation client-side for UX only (phone normalization, length limits); server validates again. Links in messages rendered as text (not clickable) or only `https:` with `rel="noopener noreferrer"`.
 - **R-96** Third-party scripts: none from CDNs at runtime unless pinned with SRI (`integrity=`) and allowed in CSP. Prefer vendoring (e.g. map library in `web/vendor/`).
 - **R-97** `Referrer-Policy: no-referrer` (meta), no personal data in URLs (no phone or child names in query strings).
@@ -156,7 +157,7 @@ Current allowlist: **empty** (`tests/security/helpers.mjs` ANON_ALLOWLIST). [tes
 - **P-01 Minimal data**: child: name, school, grade, stop, optional medical note. No national ID, no birth date unless needed (grade suffices), no photos by default.
 - **P-02 Consent records**: `consents` table (guardian, child, purpose: `transport`, `location_sharing`, `medical_note`, `notifications`; version of policy text; granted_at; withdrawn_at). Medical note cannot be stored without a `medical_note` consent.
 - **P-03 Purpose limitation**: location data used only for live tracking of that trip; no analytics/ad use.
-- **P-04 Retention**: positions 24 h after trip end; board/drop events 1 school year (+ dispute window); messages 1 year; medical notes deleted when child leaves the company; audit log 2 years. Implemented as a scheduled cleanup function.
+- **P-04 Retention**: positions 24 h after trip end; board/drop events 1 school year (+ dispute window; implemented as 400 days, covering `trip_events`, `trip_students` handover records and `alerts`); messages 1 year; notifications 180 days; finished invites 30 days; push devices unused for 180 days; medical notes deleted when child leaves the company (archived for 30 days); audit log and medical-view log 2 years; invoices/payments kept for the legal accounting period. Implemented as `app.retention()` scheduled daily by pg_cron.
 - **P-05 Data subject rights**: `request_data_export()` and `request_account_deletion()` functions create a request row handled within 30 days; deletion anonymizes events (keeps safety records without names after legal period).
 - **P-06 Data residency**: note for owner — choose a Supabase region closest to KSA (currently Middle East / e.g. `me-central-1` if available, otherwise document the cross-border transfer and its legal basis per PDPL Transfer Regulation). Tap processing is in-region.
 - **P-07 Privacy notice** in Arabic shown at sign-up and in settings; contact for privacy requests.
@@ -179,7 +180,9 @@ Nobody on the team touches the real project. The owner does each of these and ti
 - [ ] API → Exposed schemas: `public` only (not `private`, `vault`, `auth`).
 - [ ] Database → **Vault**: create secrets `medical_key` and `invite_key` (each random 32+ bytes). Never paste them in chat or repo. Without `invite_key` no parent invite code can be created or claimed.
 - [ ] Database → **Vault**: one secret per company named `tap_secret_<company_id>` (the company's UUID) holding that company's own Tap **live** secret key (`sk_live_…`). The same key verifies that company's webhooks, so there is no separate webhook secret. There are no `TAP_SECRET_KEY` / `TAP_WEBHOOK_SECRET` edge-function secrets. Never in the repo or chat, never an `sk_test_` key in production (see P4-6).
-- [ ] Edge Functions → Secrets: only `APP_URL` (and optionally `APP_ORIGIN`), which are not secrets. Leave `TAP_API_BASE` unset. Deploy `pay-webhook` with `--no-verify-jwt`; keep JWT verification on `pay-create` and `pay-status`.
+- [ ] Edge Functions → Secrets: `APP_URL` (and optionally `APP_ORIGIN`, not secrets), `CRON_SECRET` (random, 32+ bytes; the same value as Vault `cron_secret`), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Leave `TAP_API_BASE` unset. Deploy `pay-webhook`, `push-send` and `pay-reconcile` with `--no-verify-jwt` (they check the Tap signature or the cron secret themselves); keep JWT verification on `pay-create` and `pay-status`.
+- [ ] Database → **Vault**: `project_url` (`https://<ref>.supabase.co`) and `cron_secret` (same value as the edge secret `CRON_SECRET`). Database → Extensions: enable `pg_cron` and `pg_net`, then run `select app.schedule_jobs();` once (retention daily, push every minute, payment reconcile every 10 min). Keep the `net` and `cron` schemas out of the exposed schemas.
+- [ ] `companies.tap_live_mode` stays `true` for every real company (only a staging company may be `false`).
 - [ ] **Never** use the `service_role` key in the browser, in `config.js`, or in any HTML/JS file.
 - [ ] Database → Network restrictions / SSL enforcement on; database password strong and stored only in a password manager.
 - [ ] Run Supabase **Security Advisor** and **Performance Advisor**; zero errors before go-live.
@@ -233,7 +236,87 @@ Requires the local database `busna_schools` created by `scripts/db-reset.sh` (Co
 
 ## 7. Findings
 
-### Round 3 (stage 4 payments, round-2 fixes): 2026-12-30
+### Round 4 (stage 5 messages/push/retention, payment round-3 fixes): 2026-12-30
+Reviewed line by line: `supabase/migrations/20261231000300_messages_push_retention.sql`, `20261231000400_payments_round3.sql`, `supabase/functions/_shared/{webpush,push,handlers,tap,env}.ts`, `push-send`, `pay-reconcile`, `web/js/chat.js`, `web/js/push.js` and the push handlers in `web/sw.js`.
+Test run after a fresh `npm run db:reset` at commit b06041b: `cd tests/security && npm test` gives **194 tests: 189 pass, 5 fail**. The 5 failures are P4-10 (the agreed rule, waiting for Code), P5-1, P5-2, P5-3 and P5-5 below.
+New in this round:
+- `15-messages-push` (14 tests) and `16-push-edge` (5 tests, no network).
+- 7 more tests in `13-payments` and 2 more in `14-pay-edge`.
+- `11-stage3` `calls()` now includes owner_payments, owner_invoice, issue_invoices, save_fee_plan, set_fee_plan_active, discount_invoice, cancel_invoice, mark_payment_refunded, owner_conversations, owner_conversation, send_company_message and set_conversation_closed.
+- Parent-side functions (send_message, my_conversation(s), mark_conversation_read, submit_medical_note, the push functions, pay_status_check) are covered by family/crew/other-company matrices in `15` and `13`.
+
+**Follow-up (same day):** Code fixed P4-10, P5-1, P5-2, P5-3, P5-4 and P5-5 in `20261231000500_security_round4.sql`, plus `webpush.ts`, `tap.ts` and `chat.js` (`dir="auto"`, P5-10). This is not committed yet. The push host allowlist is checked twice: `app.push_endpoint_ok` in the database and `sendPush` in the edge function. The live-mode check now refuses anything except `live_mode = true` for a live company.
+
+P5-3 fail-closed showed that the payment fixtures sent no `live_mode`. They now do:
+- `14` fakeTap charges carry `live_mode: true`;
+- the `13` `confirm` helper passes `p_live_mode = true`;
+- the test that checks the other mode still sends `false`.
+
+After a fresh `npm run db:reset`: **194 tests, 194 pass, 0 fail**. Still open: P5-6..P5-9 (Info) and F-5 (Low), plus the older Info items.
+
+#### 7.0 Verification
+
+| ID / check | Verdict | Evidence |
+|---|---|---|
+| P4-1 stale payment (Code note b: not cancelled in `create_payment`, left to expire or end as `refund_due`) | **Fixed, safe** | `…0400:106-144, 419-443`; `handlers.ts:121-125`. Tested: after a discount the old payment is not reused, cannot get a Tap charge (`charge_mismatch`), and pay-create opens Tap for the new amount. If the old page is paid anyway, in either order, it ends `refund_due` and the invoice is paid exactly once, for the current amount. The co-guardian is told `payment_pending` while a page is live. Residual (Info): a parent can still pay twice (old page and new page); the second capture becomes a refund (P5-6). The R-71 scanner stays clean: only service-role code changes status. |
+| P4-2 refund_due + `mark_payment_refunded` | **Fixed** | `…0400:23-52, 199-228, 550-563`. Tested: final status `refund_due` blocks nothing. The refund record is owner-only (staff, parent, other owner and platform admin get `not_found`), only for an open refund, once, with a note, and audited. `payment_refunds` is readable by managers only and writable by nobody. |
+| P4-3 race | **Fixed** | `pay_claim_charge` (`…0400:401-415`) and `handlers.ts:128-150`. Two simultaneous taps give one payment and one page. |
+| P4-4 reconciliation | **Fixed** | `pay_due_rechecks` (`…0400:448-486`) and `handlePayReconcile`. Tested: a capture whose webhook was lost is settled by the cron run. The cron run answers with counts only and leaks no key. |
+| P4-5 pay-status rate limit | **Fixed** | `pay_status_check` (`…0400:170-196`). Tested: family only; one Tap re-fetch per 10 s per payment; the 61st check in 10 min gives `rate_limited`. |
+| P4-6 live/test mode | **Partly fixed** (P5-3) | A key of the other mode gives `tap_key_mode`, and a charge with the other `live_mode` is refused (DB and webhook). A charge *without* `live_mode` is still accepted. Clients cannot change `tap_live_mode`. |
+| P4-7 charge-less payment expiry | **Fixed** | Payments with no charge expire after 30 min. Tested: an expired payment that Tap captures after all still settles (paid or refund_due), never lost. |
+| P4-8 SW demo files | **Fixed** | `sw.js` excludes `/^js\/demo[\w-]*\.js$/`. |
+| P4-9 invoice numbers | **Fixed** | Numbered per company by a trigger and a row lock. Tested: another company's numbers do not move. |
+| P4-10 minimum amount | **Rule decided, open** | See the decision under 7.1. The test is updated and currently fails until Code implements it. |
+| F-2 health text through chat | **Fixed** | `submit_medical_note` (`…0300:365-389`). Tested: only a guardian of that child (crew, owner, staff, other families: refused). It needs a live `medical_note` consent (clearing is always allowed), stores ciphertext, returns only `has_note`, and is never readable back by the parent. It is audited without the text, limited to 1000 characters and 10 per hour. |
+| F-13 push respects `deliver_after` | **Fixed** | `notify_due` (`…0300:485-520`). Tested: held (undo window) and canceled notifications are never claimed. Each is claimed once. Only whitelisted data keys go out (no receiver name, medical text, phone or message text), and only to that user's devices. |
+| F-11 retention | **Fixed, with gaps** (P5-1, P5-4) | `app.retention()` (`…0300:541-643`). Tested: periods for messages (365 d) and notifications (180 d). It is not client-callable. Scheduling waits for the owner (§4). |
+| Message isolation | Pass | Crew, other families and other companies get `not_found` from every message RPC and see 0 rows of company A's conversations. Only the owner closes a conversation. A parent's message notifies owner and staff (not crew) without the text. The parent never sees staff names. |
+| Stored XSS / bidi spoofing | Pass (Info P5-5) | Tags are stripped server-side, and the client renders text nodes only (`chat.js` `bodyNodes`, `h()` uses `createTextNode`). RLO/LRO/LRI/RLM/LRM and control characters are stripped. Length is 1..2000. Missed: U+061C (P5-5). |
+| Rate limits | Pass | Parent messages 20/10 min (tested), company 60/10 min, medical note 10/h (tested), push registration 30/h, pay-status 60/10 min (tested). |
+| Push subscription isolation | Pass | No client can read or write `push_subscriptions`. Only the owner of a row removes it, and `my_push_status` is per user. Endpoints must be https and keys are checked. Missing: a host allowlist (P5-2). |
+| Payload minimal / encrypted | Pass | `buildPayload` uses fixed wording and the child's first name only. Every link is an in-app `#/…` hash, including for a hostile `invoice_id`. RFC 8291 encryption is checked: the push service never sees the text. The VAPID token is bound to the push-service origin with exp ≤ 24 h. Redirects are refused, and a 410 removes the endpoint. |
+| notificationclick | Pass | `safeHash` accepts only `#/[\w/-]{0,200}`, so other origins, `//`, `..` and `javascript:` all fall back to `#/home`. The target is `index.html` on our own scope, and windows of other origins are skipped. |
+| Cron auth | Pass | `push-send` and `pay-reconcile` compare `Bearer CRON_SECRET` in constant time. Missing, wrong, prefix or suffix secrets, or an unset secret, give 401 and claim nothing. `app.call_edge` reads `project_url` / `cron_secret` from Vault at run time; there is no secret in SQL, it targets only its two functions, and it is not client-callable. |
+
+#### 7.1 Open findings (all rounds, ranked)
+
+**Decision P4-10 (the rule for Code):** after a discount the invoice must still be at least **100 halalas (1.00 SAR)**, otherwise `discount_too_big`. A full waiver is not a 0-amount invoice: the owner uses `cancel_invoice` with a reason, which is audited. That keeps `amount_halalas > 0`, the payments trigger and the totals unchanged. I could not confirm Tap's SAR minimum charge offline (S-5). If the sandbox shows a higher minimum, raise this constant to it. Test: `13` "P4-10 rule…".
+
+| # | Sev | Finding | File:line | Concrete fix |
+|---|---|---|---|---|
+| P5-1 | **Medium** (new) | **An archived child's medical note is kept forever.** `set_student_status('inactive')` does not clear `medical_notes_enc`, and `app.retention()` has no medical step. P-04 promises deletion when the child leaves, and this is a child's health data (PDPL special category). | `20261230000300_owner_dashboard.sql:1179-1185`; `…0300:629-643` | Add `app.purge_medical_notes(30)` to `retention()`: `update students set medical_notes_enc = null where status='inactive' and updated_at < now() - 30 days and medical_notes_enc is not null`, with audit `medical.purged` and no text. The 30 days allow an archive to be undone. Test: `15` "P-04 medical notes…". |
+| P4-10 | Low | Minimum amount after a discount (rule above). | `…0200:621` | Implement the rule. |
+| P5-2 | Low (new) | **Push endpoints are not allowlisted.** Any parent can register `https://10.0.0.5/…`, `https://169.254.169.254/…` or any host, and `push-send` then POSTs there once per notification: a blind SSRF from the edge runtime, with a fixed method, encrypted body and status-only result. **Decision: allowlist.** | `…0300:396, 438`; `webpush.ts:105, 115` | Accept only https on `fcm.googleapis.com`, `*.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com`, with no IP literal, port or userinfo, in the table check, in `save_push_subscription`, and again in `sendPush`. Test: `15` "push endpoint SSRF…". |
+| P5-3 | Low (new) | **Live-mode check fails open.** If the re-fetched charge has no `live_mode`, `confirmArgs` passes `null` and `confirm_tap_charge` skips the check. Combined with a key that has no `sk_` prefix, a test charge could settle a live company. | `tap.ts:180`; `…0400:520` | For a company with `tap_live_mode = true`, treat `p_live_mode is distinct from true` as a mismatch (after S-2 confirms Tap returns `live_mode`). Test: `13` "P4-6 live/test mode…". |
+| P5-4 | Low (new) | Retention misses the handover records. `trip_students` (receiver names, handover times), `alerts` and old `trips` are never purged; only `trip_events` are (P-04: board/drop records 1 school year). | `…0300:552-561` | Purge `trip_students` and `alerts` of trips with `service_date` older than 400 days (then the trips), in `retention()`. |
+| F-5 | Low | CSP `connect-src https://*.supabase.co wss://*.supabase.co` still allows any Supabase project. | `web/index.html:9` | Pin the project ref at deploy; send CSP, `frame-ancestors 'none'` and `Referrer-Policy` as HTTP headers. |
+| P5-5 | Info (new) | The message filter strips the main bidi controls but not U+061C (ARABIC LETTER MARK), U+2028/U+2029 or U+FEFF. Rendering is safe (text nodes); this is display spoofing only. | `…0300:49` | Add `\u061C\u2028\u2029\uFEFF` to the character class. Test: `15` "Arabic Letter Mark…". |
+| P5-6 | Info (new) | A stale payment that already has a Tap page stays `pending` and is re-fetched every 10 min forever while Tap keeps it INITIATED. A parent can pay the old page and the new one; the second capture becomes `refund_due`, so no money is lost, but the refund is manual. | `…0400:469-475` | After Tap's page lifetime (S-3; e.g. 24 h), cancel it locally. A late webhook still settles it, which is tested. Optionally show "you have an older open payment page" in the app. |
+| P5-7 | Info (new) | `save_push_subscription` deletes another user's row with the same endpoint, so someone who knows a victim's endpoint URL can stop their pushes. Endpoints are unguessable capability URLs that no API returns. | `…0300:444-445` | Accept, or delete only rows whose keys match. |
+| P5-8 | Info (new) | Push is at most once: rows are marked sent when claimed and not retried. A lost "bus near / not boarded / no receiver" push is not re-sent; the in-app list still has it. | `…0300:494-503`; `push.ts:185-206` | One retry for URGENT kinds, or leave unsent until a 2xx. |
+| P5-9 | Info (new) | The cron secret travels through pg_net's request queue (`net` schema) as a header. | `…0300:679-683` | Keep `net` unexposed (§4) and rotate `cron_secret` / `CRON_SECRET` together if a DB dump leaks. |
+| P5-10 | Info (new) | Chat bubbles have no `dir="auto"`, so mixed Arabic/Latin text reorders by the page direction. | `web/js/chat.js:48` | Add `dir="auto"` (and `unicode-bidi: plaintext`) to `.chat__text` and the composer preview (Design team is editing `chat.js`). |
+| P4-11 | Info | `pay-webhook` answers 200 for an unknown charge, 401 for a known one with a bad signature. | `handlers.ts:187-197` | Accept, or answer 200 to both and only log. |
+| P4-12 | Info | The payer's first name and phone go to Tap as `customer`. | `tap.ts:170-189` | List Tap as a processor in the privacy notice and DPA. |
+| N-6 | Info | The printed student card shows full name and school next to the QR code. | `web/js/owner.js` | First name + class only. |
+| N-7 | Info | `trip_roster` gives the crew guardian phones on way-home trips. | `…0200_crew_screens.sql:676-682` | Acceptable as limited. |
+| F-13 | Info | Still not built: guardian phone change (R-54), data export/deletion requests (P-05), platform-owner RPCs. | — | Build against the requirements, with grants and tests. |
+
+Closed in this round: P4-1, P4-2, P4-3, P4-4, P4-5, P4-7, P4-8, P4-9, F-2, F-11 (gaps P5-1/P5-4), F-13 push part. P4-6 is replaced by P5-3.
+
+#### 7.2 Needs a Tap sandbox check
+S-1..S-4 as in Round 3, plus:
+- **S-5** Tap's minimum charge for SAR (the P4-10 constant).
+- **S-6** `GET /v2/charges/{id}` really returns `live_mode` (P5-3).
+
+#### 7.3 What the tests prove (round 4 additions)
+- Messages stay between a guardian and that guardian's company: crew, other families and other companies get `not_found` and 0 rows. The text is plain (tags and bidi overrides stripped, length bounded) and rate limited. Close/reopen is owner-only and audited.
+- Health information has a write-only, consented, encrypted, audited path that the parent cannot read back.
+- Push: subscriptions are private per user, only due notifications go out, the payload is minimal and encrypted, clicks open only in-app routes, and the cron endpoints need the secret.
+- Payments round 3: stale payments are never reused or charged and late captures become `refund_due`. Refund records are owner-only and one-time. Pay-status and reconcile are limited and authenticated, the mode check works, and invoice numbers are per company.
+
+### Round 3 (stage 4 payments, round-2 fixes): 2026-12-30 (history; current status of every finding is in Round 4 above)
 Reviewed line by line: `supabase/migrations/20261231000100_security_round2.sql`, `20261231000200_payments.sql`, `supabase/functions/_shared/{tap,handlers,env}.ts`, `pay-create`, `pay-webhook`, `pay-status`, `web/js/pay.js`, `web/js/demo-pay.js`, the payment parts of `web/js/owner.js`, and `README.md`. Migrations after `20261231000200` are out of scope for this round.
 Test run after a fresh `npm run db:reset`: `cd tests/security && npm test` gives **166 tests: 163 pass, 3 fail**. The 3 failures are P4-1 (2 tests) and P4-2 below. That reset already included the Code team's uncommitted stage-5 migration `20261231000300_messages_push_retention.sql`. It applies cleanly and breaks none of these tests, but I have not reviewed it.
 New in this round:
@@ -242,7 +325,7 @@ New in this round:
 - `14-pay-edge` (12 tests): the edge-function handlers, with a fake Tap and no network.
 - 1 more test in `09-frontend` (payment redirects). The `R-71` scanner in `07-payments` now looks only at money writes (paid/captured/amount/charge id) and follows calls into `app.*` helpers (Lead note a).
 
-#### 7.0 Verification: round-2 fixes and the payment checks
+#### R3.0 Verification: round-2 fixes and the payment checks
 
 | ID / check | Verdict | Evidence |
 |---|---|---|
@@ -266,7 +349,7 @@ New in this round:
 | Secrets never logged / returned | Pass | Across every path (success, bad signature, Tap down, missing key) no response, log line or console output contains a key, `Bearer`, a guardian name or a phone. `pay_tap_secret`, `pay_charge_context`, `attach_tap_charge` and `confirm_tap_charge` give `permission denied` to clients; Vault is unreadable. Parent JSON has no charge id, Tap status, `needs_refund` or `guardian_id`. |
 | Tap `hashstring` field order | **Needs a sandbox check** (S-1) | `tap.ts:107-119` matches the order I know from Tap's docs. This cannot be verified offline; see below. |
 
-#### 7.1 Open findings (all rounds, ranked)
+#### R3.1 Findings as of round 3
 
 | # | Sev | Finding | File:line | Concrete fix |
 |---|---|---|---|---|
@@ -291,7 +374,7 @@ New in this round:
 
 Closed in this round: N-1, N-2, N-3, N-4, N-5, F-1 (replaced by P4-x).
 
-#### 7.2 Needs a Tap sandbox check (cannot be verified offline; staging project + Tap test key only)
+#### R3.2 Needs a Tap sandbox check (cannot be verified offline; staging project + Tap test key only)
 - **S-1 `hashstring`.** `tap.ts` builds `x_id{id}x_amount{amount}x_currency{currency}x_gateway_reference{reference.gateway}x_payment_reference{reference.payment}x_status{status}x_created{transaction.created}`, with the amount at 2 decimals for SAR, as Tap's webhook docs describe. Check with real sandbox webhooks:
   - (a) an amount **≥ 1,000 SAR**: Tap's PHP sample formats with `number_format`, which may produce `1,000.00`;
   - (b) `x_created` really is `transaction.created`;
@@ -303,14 +386,14 @@ Closed in this round: N-1, N-2, N-3, N-4, N-5, F-1 (replaced by P4-x).
 - **S-3.** How long an INITIATED charge's page stays payable, and whether Tap moves it to ABANDONED/CANCELLED by itself (the 30-min "pending" window and P4-1/P4-7 depend on it).
 - **S-4.** Where Tap appends `tap_id` to a redirect URL that has a hash route (`/#/pay/return?pid=…`); check that the parent lands on the return page and that `pay.js:190` strips it.
 
-#### 7.3 What the tests prove (round 3 additions)
+#### R3.3 What the tests prove (round 3 additions)
 - No function a client can reach, directly or through `app.*` helpers, sets paid/captured, writes a charge id, or changes an invoice amount, except the owner-only discount path. The scanner has positive controls.
 - Clients cannot write any payment, invoice or plan column, use the invoice sequence, read Vault, or call the four service-role payment functions.
 - Payment amounts and currency come only from the invoice. Tampered confirmations change nothing and are audited. Replays are idempotent, and nothing un-pays a paid invoice.
 - The edge handlers ignore client-sent amount, metadata and return URL, refuse forged/foreign-key webhooks, decide only from the re-fetched charge, never forward a non-Tap URL, give no pid oracle, and never leak a key.
 - Staff invites need the invited person's consent, expire after 7 days, and activate only on a verified phone.
 
-### Round 2 (stages 2, 3a, 3b): 2026-12-30 (history; current status of every finding is in Round 3 above)
+### Round 2 (stages 2, 3a, 3b): 2026-12-30 (history; current status of every finding is in Round 4 above)
 I reviewed migrations `20261230000100_parent_screens.sql`, `20261230000200_crew_screens.sql` and `20261230000300_owner_dashboard.sql`. In the PWA I reviewed `web/js/{app,parent,crew,queue,owner,qr,demo-owner,supabase}.js`, `web/sw.js` and `web/index.html`. Payments migrations were out of scope for this round.
 Test run after a fresh `npm run db:reset` (with the seed): `cd tests/security && npm test` gives **128 tests: 125 pass, 3 fail**. The 3 failures are the new findings N-1, N-2 and N-3 below.
 New tests: `11-stage3.test.mjs` (19 tests) and 5 more in `09-frontend.test.mjs`.
@@ -386,18 +469,15 @@ Closed: F-3, F-4, F-6, F-7, F-8, F-9, F-10, F-12 (see 7.0).
 ## 8. Requests to other teams
 
 - **Code**:
-  - Before the first real payment: P4-1 and P4-2 (create a fresh payment when the amount changed; give `needs_refund` captures a final status and an owner "refund recorded" action).
-  - Before the pilot: P4-5, P4-6 and P4-7. Also P4-3 and P4-4 (scheduled reconciliation, which also covers S-1).
-  - Commit the P4-8 `sw.js` fix with stage 5; P4-9 and P4-10 when convenient.
-  - F-2 now, with stage 5 (messages): no health text through chat. Push must respect `deliver_after` (F-13).
-  - F-5 and F-11 before public launch.
-  - Every new RPC needs an explicit grant and a line in a security test (`11-stage3` `calls()` or `13-payments`).
-- **UX** (`web/js/copy.js`, `docs/ux.md`):
-  - (a) Owner invoice sheet: a "refund recorded" action for a `needs_refund` payment (P4-2).
-  - (b) Parent: when a discount changes the amount during an open payment, show the new amount before reopening Tap (P4-1).
-  - (c) Chat screen: one line telling parents not to send health information (F-2).
-  - (d) The student card: consider first name + class only (N-6).
+  - Before real children's data: P5-1 (purge archived children's medical notes).
+  - Before the first real payment: the P4-10 rule (≥ 1.00 SAR after a discount; waiver = cancel) and P5-3 (live-mode fail-closed).
+  - Before the pilot: P5-2 (push host allowlist in DB and `sendPush`) and P5-4 (purge handover records).
+  - When convenient: P5-5, P5-6, P5-8.
+  - Every new RPC needs an explicit grant and a line in a security test (`11-stage3` `calls()`, `13`, or `15`).
+- **Design / UX**:
+  - (a) `dir="auto"` on chat text (P5-10).
+  - (b) Owner invoice sheet: explain that a full waiver is "cancel with reason" (P4-10).
+  - (c) The student card: first name + class only (N-6).
 - **Owner** (not a team):
-  - Complete §4, including the Vault secrets `invite_key`, `medical_key` and one `tap_secret_<company_id>` (live key) per company.
-  - Run the Tap sandbox checks S-1..S-4 on a staging project before taking real payments.
-  - Schedule the retention job (F-11).
+  - Complete §4: Vault `invite_key`, `medical_key`, `tap_secret_<company_id>`, `project_url`, `cron_secret`; edge secrets `CRON_SECRET` and VAPID; enable `pg_cron` + `pg_net` and run `select app.schedule_jobs();`.
+  - Tap sandbox checks S-1..S-6 on a staging project before taking real payments.

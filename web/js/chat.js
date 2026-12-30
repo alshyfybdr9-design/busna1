@@ -34,8 +34,8 @@ function bodyNodes(text) {
 }
 
 /**
- * One message. Mine on the right (inline start in RTL, Primary), theirs on the left (card).
- * `.chat__*` are the hooks for the design team; existing classes give the look until then.
+ * One message. Mine on the end side (left in RTL, blue bubble), theirs on the start side (right in RTL,
+ * grey bubble). The CSS (design.md "Messages (stage 5)") places them; the DOM order does not matter.
  */
 export function bubble(m, { pending = false, failed = false, onRetry = null } = {}) {
   const mine = !!m.mine;
@@ -45,7 +45,7 @@ export function bubble(m, { pending = false, failed = false, onRetry = null } = 
     class: `chat__bubble card stack stack--xs${mine ? ' chat__bubble--mine badge--primary' : ''}`,
     dataset: { id: m.id || '' },
   },
-  h('p', { class: 'chat__text text-body' }, ...bodyNodes(m.body)),
+  h('p', { class: 'chat__text text-body', dir: 'auto' }, ...bodyNodes(m.body)),
   failed && onRetry
     ? h('button', { class: 'btn btn--plain btn--sm chat__meta', type: 'button', onclick: onRetry }, icon('i-refresh'), h('span', {}, meta))
     : h('p', { class: `chat__meta text-caption${mine ? '' : ' text-secondary'}` }, meta));
@@ -169,9 +169,9 @@ export async function viewMessages() {
             : M.emptyBody;
           return listRow({
             href: `#/parent/messages/${c.company_id}`, iconName: 'i-chat', tall: true,
-            title: c.company_name, titleClass: c.unread ? 'weight-semibold' : '', subtitle: sub,
+            title: c.company_name, rowClass: c.unread ? 'list-row--unread' : '', subtitle: sub,
             value: c.unread
-              ? h('span', { class: 'badge', 'aria-label': newMessages(c.unread) }, String(Math.min(c.unread, 99)))
+              ? h('span', { class: 'badge badge--primary', 'aria-label': newMessages(c.unread) }, String(Math.min(c.unread, 99)))
               : (last ? h('time', { datetime: last.created_at, class: 'text-footnote' }, formatTime(last.created_at)) : null),
           });
         }),

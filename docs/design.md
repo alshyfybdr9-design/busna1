@@ -757,6 +757,123 @@ All earlier class names still work. Everything below is in `components.css` sect
   4. Remove both on `afterprint`.
 - `.print-only` means print-only content. `.no-print` means content that is never printed.
 
+### Messages (stage 5)
+
+This lives in `components.css` section 27, with new tokens in `tokens.css` and new icons `i-share`, `i-add-square` and `i-send`. The gallery shows it in the "الرسائل" section and the full-width `#chats-wide` demo.
+
+**Side rule (RTL):**
+- **My messages sit on the end side (left in RTL), in a blue bubble.**
+- **The other side's messages sit on the start side (right), in a grey bubble.**
+
+This matches Messages and WhatsApp in Arabic. The CSS sets the side itself, so the order of the bubble and the `.grow` spacer in the DOM no longer matters (the spacer is hidden). The comment in `chat.js` that says "mine on the right" should be updated.
+
+**Tokens:**
+
+| Token | Light | Dark |
+|---|---|---|
+| `--color-bubble-theirs` | #E4E4EA | #2C2C2E |
+| `--color-bubble-theirs-border` | #D1D1D6 | #48484A |
+| `--color-on-bubble-theirs` | #1D1D1F | #F5F5F7 |
+| `--color-bubble-theirs-meta` | #5E5E63 | #A1A1A6 |
+| `--color-bubble-mine` | primary | primary |
+| `--color-on-bubble-mine` | #FFFFFF | #FFFFFF |
+
+The grey bubble has a 1px inner border, so it reads on the grey page **and** on a white card. All text passes AA.
+
+**Markup.** This is what `chat.js` already outputs. The extra `card`, `stack`, `badge--primary` and `row` classes are overridden, so they can stay or go.
+
+```html
+<div class="chat" role="list">
+  <div class="chat__day" role="listitem">اليوم</div>
+  <div class="chat__msg" role="listitem">
+    <div class="chat__bubble" data-id="…"><p class="chat__text">…</p><p class="chat__meta">نورة · ٦:١١ ص</p></div>
+  </div>
+  <div class="chat__msg chat__msg--mine" role="listitem">
+    <div class="chat__bubble chat__bubble--mine" data-id="…"><p class="chat__text">…</p><p class="chat__meta">عن سارة · ٦:٠٥ ص</p></div>
+  </div>
+  <p class="chat__notice"><svg class="icon">…i-lock…</svg><span>أُغلقت المحادثة · ٢:٠٠ م</span></p>
+</div>
+```
+
+**Bubbles:**
+- Shape: 20px radius, with a 6px "tail" corner at the bottom on the bubble's own side. Max width is 78% (560px at most).
+- `.chat__text` uses `unicode-bidi: plaintext`, so an English line reads left to right. Long links wrap.
+- Spacing: consecutive bubbles from the same side are 6px apart, with 8px more when the sender changes.
+- Sending: bubbles whose `data-id` starts with `tmp-` get a soft blue ring and keep full contrast. The meta line says «جاري الإرسال».
+- Failed: when the meta line is a `button.chat__meta`, the bubble gets a red ring and the button is white, underlined and 44px high.
+- `.chat__day` is a centred grey pill. `.chat__notice` is a centred system line, for example "conversation closed or reopened". It's new and optional.
+
+**Composer:**
+
+```html
+<div class="composer">
+  <select class="select select--sm">…</select>                       <!-- optional "about which child" -->
+  <div class="composer__field">
+    <div class="grow"><textarea class="input composer__input" rows="1" dir="auto"></textarea></div>
+    <button class="btn btn--primary btn--sm composer__send">إرسال</button>
+  </div>
+  <p class="field__hint composer__counter" hidden>…</p>
+  <p class="composer__note">لا تكتب معلومات صحية هنا…</p>          <!-- the health hint -->
+  <p class="composer__reason" role="status" hidden>…</p>             <!-- why sending is off -->
+</div>
+```
+
+- **Docking:**
+  - Parent (phone): put the composer in `.action-bar > .action-bar__inner`. The bar is fixed and respects the safe area. `chat.js` already does this and tracks `--action-bar-space`.
+  - Owner: put it at the bottom of `.chat-pane`, separated by a hairline.
+- **Input:** a pill shape that is 44px at minimum and grows to about 5 lines (150px), then scrolls. `field-sizing: content` makes it grow where supported, and the JS `grow()` still works.
+- **Send button:** at least 44×44. When disabled it turns grey with readable text instead of faded blue.
+- **Blocked** (offline, or the conversation is closed): the field fades to 50% when the input is disabled. `.composer__reason` shows as a grey rounded note with normal-colour text. `.composer--closed` also blocks the field, for servers that render it closed.
+
+**Closed conversation:**
+- At the top of the thread: `banner--warning` with `i-lock`.
+- In the thread: an optional `.chat__notice`.
+- Composer: disabled input plus `.composer__reason`, optionally `.composer--closed`.
+- In lists: the `i-lock` icon with `list-row__icon--neutral`.
+
+**Unread in conversation lists:**
+- Add `.list-row--unread` to the row. It makes the title semibold and the preview full-colour.
+- Use **`badge badge--primary`** for the unread count. Red `.badge` is kept for safety alerts and the tab bar.
+- `.unread-dot` is an optional 10px blue dot.
+- For the selected conversation, set `aria-current="true"` on the row. It gets a soft blue background (already supported by `owner.js`).
+
+**Owner desktop: two panes (list | thread), full height:**
+
+```html
+<div class="chat-layout">                       <!-- optional style: --chat-layout-offset: <px above it> -->
+  <aside class="chat-layout__list">…segmented + list…</aside>
+  <section class="card chat-pane" aria-labelledby="chat-title">
+    <header class="chat-pane__head"><div><h3 class="card__title" id="chat-title">…</h3><p class="card__subtitle">…</p></div><div class="cluster">…call / close…</div></header>
+    <div class="chat-pane__body">…banner + .chat…</div>        <!-- scrolls; start at the bottom -->
+    …composer…                                                 <!-- stays docked at the bottom -->
+  </section>
+</div>
+```
+
+- From 1024px:
+  - The list is 300–360px wide on the start side (right in RTL) and scrolls on its own.
+  - The thread fills the rest.
+  - The layout height is `100dvh - --chat-layout-offset` (default 190px, which covers the dashboard header and page head).
+  - The composer never scrolls away.
+- On phones the layout is one column. Keep the current list-then-thread navigation. `.chat-pane` also works on its own as a card.
+
+**"Add to home screen" (iPhone Safari):**
+
+```html
+<div class="card install-card">
+  <div class="install-card__head"><img class="install-card__icon" src="assets/app-icon.svg" alt="">
+    <div><p class="install-card__title">…</p><p class="install-card__text">…</p></div></div>
+  <ol class="install-steps">
+    <li><span class="install-steps__text">اضغط زر <strong>المشاركة</strong>…</span><span class="install-steps__key" aria-hidden="true"><svg class="icon">…i-share…</svg></span></li>
+    <li><span class="install-steps__text">اختر <strong>إضافة إلى الشاشة الرئيسية</strong></span><span class="install-steps__key" aria-hidden="true">…i-add-square…</span></li>
+    <li><span class="install-steps__text">…</span><span class="install-steps__key" aria-hidden="true">…i-bell…</span></li>
+  </ol>
+</div>
+```
+
+- The step numbers come from CSS counters (blue circles). Each step can show the real Safari control as an inline key.
+- Don't type the numbers ("1. ") into the text.
+
 ---
 
 ## 5. Logo and app icons (`web/assets/`)
@@ -811,6 +928,12 @@ To regenerate the PNGs after the official logo arrives, render `app-icon.svg` wi
    - `crewTopbar` grid → `.topbar__row--wide-trail`
    - `syncPill` `whiteSpace` → built in
    For the owner dashboard, use `.topbar--dash`, `.container`, `.page-head`, `.filters`, `.table--responsive` (with `data-label`), `.form-grid`, and `.student-card` with the print-sheet flow.
+8. Stage 5 (messages):
+   - In `chat.js`, the `.grow` spacer and the `card`, `stack`, `row` and `badge--primary` classes on bubbles are no longer needed (harmless if kept). Update the "mine on the right" comment: mine is on the end side, which is left in RTL.
+   - Conversation lists: use `badge badge--primary` for unread counts and add `list-row--unread` on unread rows (`listRow` needs a `rowClass` option).
+   - Owner chats on desktop: replace `.split` with `.chat-layout` > `.chat-layout__list` + `section.card.chat-pane` (`__head`, `__body`, composer last), and scroll `.chat-pane__body` to the bottom on open.
+   - Parent iPhone install: use `.install-card` + `ol.install-steps` without typed numbers.
+   - Optional: `.chat__notice` for closed/reopened events, `.composer--closed`.
 
 **UX team**
 - Please confirm the status labels in the mapping table (بانتظار الباص، في الباص، وصل، غائب، ما ركب، مجدولة، جارية، انتهت، متأخرة، ملغاة، مدفوع، مستحق، متأخر) in `copy.js`.

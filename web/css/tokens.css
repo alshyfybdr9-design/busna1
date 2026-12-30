@@ -22,6 +22,13 @@
   --color-overlay: rgba(0, 0, 0, 0.40);
   --color-map-bg: #E6E9EF;          /* placeholder under map tiles */
   --color-map-road: #FFFFFF;        /* placeholder roads (before tiles load) */
+  /* Chat bubbles: "theirs" must read on the page bg AND on a white card */
+  --color-bubble-theirs: #E4E4EA;
+  --color-bubble-theirs-border: #D1D1D6;
+  --color-on-bubble-theirs: #1D1D1F;
+  --color-bubble-theirs-meta: #5E5E63;  /* 5.1:1 */
+  --color-bubble-mine: var(--color-primary);
+  --color-on-bubble-mine: #FFFFFF;      /* 4.7:1 */
 
   /* ---------- Color: text ---------- */
   --color-text: #1D1D1F;
@@ -178,6 +185,10 @@
     --color-overlay: rgba(0, 0, 0, 0.60);
     --color-map-bg: #1A1D22;
     --color-map-road: #30343C;
+    --color-bubble-theirs: #2C2C2E;
+    --color-bubble-theirs-border: #48484A;
+    --color-on-bubble-theirs: #F5F5F7;
+    --color-bubble-theirs-meta: #A1A1A6;
 
     --color-text: #F5F5F7;
     --color-text-secondary: #A1A1A6;
@@ -236,6 +247,10 @@
   --color-overlay: rgba(0, 0, 0, 0.60);
   --color-map-bg: #1A1D22;
   --color-map-road: #30343C;
+  --color-bubble-theirs: #2C2C2E;
+  --color-bubble-theirs-border: #48484A;
+  --color-on-bubble-theirs: #F5F5F7;
+  --color-bubble-theirs-meta: #A1A1A6;
 
   --color-text: #F5F5F7;
   --color-text-secondary: #A1A1A6;

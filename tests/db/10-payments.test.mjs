@@ -198,6 +198,8 @@ test('owner: discount (owner only, reason, audited), cancel, mark refunded (stat
   for (const who of [STAFF, IDS.ownerB, IDS.parentA2]) await assert.rejects(db.rpc(who, 'discount_invoice', args), NF);
   await assert.rejects(db.rpc(IDS.ownerA, 'discount_invoice', { ...args, p_reason: '' }), pgError('invalid_input'));
   await assert.rejects(db.rpc(IDS.ownerA, 'discount_invoice', { ...args, p_discount_halalas: 35000 }), pgError('discount_too_big'));
+  // P4-10: at least 1.00 SAR must stay (Tap's minimum); a full waiver is cancel_invoice
+  for (const d of [34901, 34999]) await assert.rejects(db.rpc(IDS.ownerA, 'discount_invoice', { ...args, p_discount_halalas: d }), pgError('discount_too_big'));
   const d = await db.rpc(IDS.ownerA, 'discount_invoice', args);
   assert.deepEqual([d.subtotal_halalas, d.discount_halalas, d.amount_halalas, d.discount_reason], [35000, 5000, 30000, 'خصم إخوان']);
   const mine = await db.rpc(IDS.parentA2, 'my_invoice', { p_invoice: IDS.invLinaJan });
@@ -238,4 +240,24 @@ test('P4-9 invoice numbers count per company; P4-5 pay_status_check is rate limi
   assert.equal(await db.rpc(IDS.parentA1, 'pay_status_check', { p_payment: pid }), false, 'no charge yet: nothing to ask Tap');
   for (let i = 1; i < 60; i++) await db.rpc(IDS.parentA1, 'pay_status_check', { p_payment: pid });
   await assert.rejects(db.rpc(IDS.parentA1, 'pay_status_check', { p_payment: pid }), pgError('rate_limited'));
+}));
+
+test('P5-3 live mode fails closed: a live company needs live_mode = true from Tap; a test company refuses a live charge', () => withDb(async (db) => {
+  const pid = await db.rpc(IDS.parentA1, 'create_payment', { p_invoice: IDS.invSaraJan });
+  const meta = { payment_id: pid, invoice_id: IDS.invSaraJan, company_id: IDS.companyA };
+  const conf = (live) => db.service('confirm_tap_charge', { p_payment: pid, p_charge_id: 'chg_LIVE00001', p_status: 'CAPTURED',
+    p_amount_halalas: 35000, p_currency: 'SAR', p_metadata: meta, p_reference: null, p_live_mode: live });
+  await db.admin(`update public.companies set tap_live_mode = true where id = $1`, [IDS.companyA]);
+  assert.equal((await conf(null)).ok, false, 'no live_mode settled a live company');
+  assert.equal((await conf(false)).ok, false);
+  await db.admin(`update public.companies set tap_live_mode = false where id = $1`, [IDS.companyA]);
+  assert.equal((await conf(true)).ok, false, 'a live charge settled a test company');
+  const ok = await conf(null);                                   // test company, Tap sandbox without the flag
+  assert.deepEqual([ok.ok, ok.status], [true, 'captured']);
+  const { chargeMatches } = await import('../../supabase/functions/_shared/tap.ts');
+  const ctx = { payment_id: pid, invoice_id: IDS.invSaraJan, company_id: IDS.companyA, amount_halalas: 35000, currency: 'SAR', live_mode: true };
+  const ch = { id: 'chg_X1234', status: 'CAPTURED', amount: 350, currency: 'SAR', metadata: meta };
+  assert.equal(chargeMatches(ch, ctx), 'live_mode');
+  assert.equal(chargeMatches({ ...ch, live_mode: true }, ctx), null);
+  assert.equal(chargeMatches({ ...ch, live_mode: true }, { ...ctx, live_mode: false }), 'live_mode');
 }));

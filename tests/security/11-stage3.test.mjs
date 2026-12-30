@@ -62,12 +62,37 @@ function calls(A) {
     ['mgr', `select public.create_invite($1, '0551231231')`, [A.student]],
     ['owner', `select public.invite_staff($1, '0559998877', 'driver', 'سائق جديد')`, [A.id]],
     ['owner', `select public.set_member_active((select id from public.memberships where user_id = $1 and role = 'driver'), false)`, [A.driver]],
+    // stage 4-5 (round 4): payments, messages; A.plan / A.refundDue are made by preparePay4()
+    ['mgr', `select public.owner_payments($1)`, [A.id]],
+    ['mgr', `select public.owner_invoice($1)`, [A.invoice]],
+    ['mgr', `select public.issue_invoices($1, $2, 'مارس 2027', ${today} + 5)`, [A.id, A.plan]],
+    ['owner', `select public.save_fee_plan($1, null, 'خطة', null, null, 'month', 30000)`, [A.id]],
+    ['owner', `select public.set_fee_plan_active($1, false)`, [A.plan]],
+    ['owner', `select public.discount_invoice($1, 5000, 'خصم أخوة')`, [A.invoice]],
+    ['owner', `select public.cancel_invoice($1, 'انسحب الطالب')`, [A.invoice]],
+    ['owner', `select public.mark_payment_refunded($1, 'رد من لوحة Tap')`, [A.refundDue]],
+    ['mgr', `select public.owner_conversations($1)`, [A.id]],
+    ['mgr', `select public.owner_conversation($1)`, [A.conversation]],
+    ['mgr', `select public.send_company_message($1, 'أهلًا، تم استلام رسالتك')`, [A.conversation]],
+    ['owner', `select public.set_conversation_closed($1, true)`, [A.conversation]],
   ];
+}
+
+/** A fee plan and a refund_due payment (Tap captured it after the invoice was canceled). */
+async function preparePay4(c, A) {
+  await asAdmin(c);
+  A.plan = (await c.query(`insert into public.fee_plans(company_id, name, period, amount_halalas) values ($1,'شهري','month',35000) returning id`, [A.id])).rows[0].id;
+  const inv = (await c.query(`insert into public.fee_invoices(company_id, student_id, title, amount_halalas, subtotal_halalas, period)
+                              values ($1,$2,'رسوم',35000,35000,'فبراير 2027') returning id`, [A.id, A.student])).rows[0].id;
+  A.refundDue = (await c.query(`insert into public.payments(company_id, invoice_id, guardian_id, amount_halalas) values ($1,$2,$3,35000) returning id`,
+    [A.id, inv, A.guardian])).rows[0].id;
+  await c.query(`update public.payments set status='refund_due', needs_refund=true, tap_charge_id='chg_MATRIX0001' where id=$1`, [A.refundDue]);
 }
 
 t('every new company RPC: owner allowed; staff only for manager work; parent, crew, other company, platform admin refused', async () => {
   await tx(async (c) => {
     const { A, B, admin } = await twoCompanies(c);
+    await preparePay4(c, A);
     const problems = [];
     for (const [level, sql, args] of calls(A)) {
       const own = await probe(c, A.owner, sql, args);

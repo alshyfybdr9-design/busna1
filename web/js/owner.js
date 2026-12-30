@@ -14,7 +14,7 @@ import {
 } from './ui.js';
 import { ApiError } from './supabase.js';
 import { qrSvg, drawQr } from './qr.js';
-import { invoiceStatus, money } from './pay.js';
+import { invoiceStatus, money, openTapPayment } from './pay.js';
 import { bubbleList, composer, CHAT_POLL_MS } from './chat.js';
 
 const O = t.owner;
@@ -39,7 +39,11 @@ const S = {
   pay: { period: null, status: '', q: '' },
   chat: { filter: 'all' },
   chatUnread: 0,
+  sub: null,          // company_subscription() cache (banner + settings card)
+  subAt: 0,
 };
+const SUB = t.added.subscription;
+const SUB_TTL = 5 * 60_000;
 
 export function initOwner(c) { ctx = c; }
 
@@ -51,7 +55,7 @@ export function leaveOwner() {
 
 export function resetOwner() {
   leaveOwner();
-  Object.assign(S, { company: null, companyName: '', role: null, setup: null, pending: 0 });
+  Object.assign(S, { company: null, companyName: '', role: null, setup: null, pending: 0, sub: null, subAt: 0 });
 }
 
 const isOwner = () => S.role === 'owner';
@@ -102,6 +106,7 @@ export async function routeOwner(path) {
   const token = ++S.token;
   const main = shell(tab);
   const live = () => token === S.token;
+  paintSubBanner(live);
   const run = async () => {
     put(main, skeletonCard(), skeletonCard());
     main.setAttribute('aria-busy', 'true');
@@ -150,7 +155,10 @@ function shell(active) {
       h('div', { class: 'topbar__trail' }, account)),
     h('nav', { class: 'toptabs', 'aria-label': A.tabsLabel }, h('div', { class: 'toptabs__list', role: 'tablist' }, ...tabs)));
   const main = h('main', { class: 'page page--wide', 'data-owner': active });
-  render(header, main);
+  // the subscription banner (trial ending, past due, expired, suspended) sits above every tab
+  const subHost = h('div', { class: 'page page--wide', id: 'sub-banner', hidden: true });
+  subHost.style.setProperty('padding-block-end', '0');
+  render(header, subHost, main);
   const sel = header.querySelector('[aria-selected="true"]');
   sel?.scrollIntoView({ block: 'nearest', inline: 'center' });
   return main;
@@ -159,6 +167,55 @@ function shell(active) {
 function setCompanyTitle() {
   const el = document.getElementById('dash-company');
   if (el && S.companyName) el.textContent = S.companyName;
+}
+
+// ------------------------------------------------------------ subscription
+
+async function loadSub(force = false) {
+  if (!S.sub || force || Date.now() - S.subAt > SUB_TTL) {
+    S.sub = await api('company_subscription', { p_company: S.company });
+    S.subAt = Date.now();
+  }
+  return S.sub;
+}
+
+const daysUntil = (day) => Math.round((Date.parse(`${day}T12:00:00+03:00`) - Date.parse(`${riyadhToday()}T12:00:00+03:00`)) / 86_400_000);
+
+/** Banner text for a subscription state, or null when nothing needs saying. */
+function subBannerOf(sub) {
+  switch (sub?.state) {
+    case 'trial': return sub.trial_ends_on && daysUntil(sub.trial_ends_on) <= 7
+      ? { tone: 'info', text: fill(SUB.bannerTrial, { date: formatDate(sub.trial_ends_on) }) } : null;
+    case 'past_due': return { tone: 'warning', text: fill(SUB.bannerPastDue, { date: formatDate(sub.grace_until) }) };
+    case 'expired': return { tone: 'danger', text: sub.paid_until ? SUB.bannerExpired : SUB.bannerTrialEnded };
+    case 'suspended': return { tone: 'danger', text: fill(SUB.bannerSuspended, { reason: sub.suspended_reason || '—' }) };
+    case 'canceled': return { tone: 'danger', text: SUB.bannerCanceled };
+    default: return null;
+  }
+}
+
+function subBanner(sub, { withAction = true } = {}) {
+  const b = subBannerOf(sub);
+  if (!b) return null;
+  const open = (sub.invoices || []).find((i) => ['due', 'overdue'].includes(i.status));
+  const action = !withAction ? null
+    : isOwner() ? (open ? h('a', { class: 'btn btn--secondary btn--sm', href: '#/company/settings' }, SUB.payNow) : null)
+      : h('p', { class: 'banner__text' }, SUB.staffNote);
+  return h('div', { class: `banner banner--${b.tone}`, role: b.tone === 'info' ? 'note' : 'alert', 'data-sub': sub.state },
+    icon(b.tone === 'info' ? 'i-info' : 'i-alert'),
+    h('div', { class: 'banner__body' }, h('p', { class: 'banner__text' }, b.text),
+      action ? h('div', { class: 'banner__actions' }, action) : null));
+}
+
+async function paintSubBanner(live) {
+  let sub;
+  try { sub = await loadSub(); } catch { return; }   // the banner is optional; the tabs work without it
+  const host = document.getElementById('sub-banner');
+  if (!live() || !host) return;
+  // settings shows the same banner inside the subscription card
+  const b = document.querySelector('[data-owner="settings"]') && isOwner() ? null : subBanner(sub);
+  put(host, b);
+  host.hidden = !b;
 }
 
 function accountSheet() {
@@ -1328,7 +1385,7 @@ async function viewStaff(main, _id, live) {
     return owner ? [...row, action] : row;
   });
   // N-1/N-2: an invite waits for that person to accept in the app, for 7 days
-  const invites = setup.staff_invites.map((i) => {
+  const invites = setup.staff_invites.filter((i) => i.role !== 'owner').map((i) => {
     let action;
     if (i.state === 'open') {
       action = button(A.inviteCancel, { kind: 'danger-plain' });
@@ -1763,7 +1820,7 @@ async function viewChats(main, id, live) {
   if (!live()) return;
   setCompanyTitle();
 
-  const listPane = h('div', { class: 'stack stack--sm', 'data-chat': 'list' });
+  const listPane = h(wide ? 'aside' : 'div', { class: `stack stack--sm${wide ? ' chat-layout__list' : ''}`, 'data-chat': 'list' });
   const paintList = (l) => {
     paintChatCount(l.unread_total);
     const rows = l.conversations.map((c) => {
@@ -1771,9 +1828,9 @@ async function viewChats(main, id, live) {
       const preview = last ? fill(last.side === 'company' ? CH.lastFromCompany : CH.lastFromGuardian, { text: last.body.split('\n')[0] }) : '';
       const row = listRow({
         href: `#/company/chats/${c.id}`, iconName: c.closed ? 'i-lock' : 'i-chat', iconTone: c.closed ? 'neutral' : 'soft', tall: true,
-        title: c.guardian_name, titleClass: c.unread ? 'weight-semibold' : '',
+        title: c.guardian_name, rowClass: c.unread ? 'list-row--unread' : '',
         subtitle: [c.children.length ? fill(CH.children, { names: joinNames(c.children) }) : null, preview].filter(Boolean).join(' · '),
-        value: c.unread ? h('span', { class: 'badge', 'aria-label': fill(CH.unreadCount, { n: c.unread }) }, String(Math.min(c.unread, 99)))
+        value: c.unread ? h('span', { class: 'badge badge--primary', 'aria-label': fill(CH.unreadCount, { n: c.unread }) }, String(Math.min(c.unread, 99)))
           : h('time', { datetime: c.last_message_at, class: 'text-footnote' }, formatShortDate(c.last_message_at)),
       });
       if (c.id === id) row.setAttribute('aria-current', 'true');
@@ -1792,6 +1849,8 @@ async function viewChats(main, id, live) {
     let messages = conv.messages;
     let closed = conv.closed;
     const listEl = h('div', {}, bubbleList(messages));
+    const body = h('div', { class: 'chat-pane__body' });
+    const toEnd = () => { body.scrollTop = body.scrollHeight; };
     const banner = h('div', { class: 'banner banner--warning', role: 'status', hidden: !closed }, icon('i-lock'),
       h('div', { class: 'banner__body' }, h('p', { class: 'banner__text' }, CH.closedBanner)));
     const box = composer({
@@ -1800,6 +1859,7 @@ async function viewChats(main, id, live) {
         const m = await api('send_company_message', { p_conversation: conv.id, p_body: text });
         messages = [...messages, m];
         put(listEl, bubbleList(messages));
+        toEnd();
         listEl.lastElementChild?.lastElementChild?.scrollIntoView({ block: 'nearest' });
       },
     });
@@ -1816,14 +1876,15 @@ async function viewChats(main, id, live) {
       : null;
     const call = conv.guardian_phone
       ? button(CH.callGuardian, { kind: 'plain', iconName: 'i-phone', href: `tel:${conv.guardian_phone}` }) : null;
-    threadPane = h('section', { class: 'card stack stack--md', 'aria-labelledby': 'chat-title', 'data-chat': 'thread' },
-      h('div', { class: 'stack stack--sm' },
+    body.append(...[banner, listEl,
+      !isOwner() ? h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-lock'), h('span', {}, CH.ownerOnlyClose)) : null].filter(Boolean));
+    threadPane = h('section', { class: 'card chat-pane', 'aria-labelledby': 'chat-title', 'data-chat': 'thread' },
+      h('header', { class: 'chat-pane__head' },
         h('div', {},
           h('h3', { class: 'card__title', id: 'chat-title' }, conv.guardian_name),
           conv.children.length ? h('p', { class: 'card__subtitle' }, fill(CH.children, { names: joinNames(conv.children.map((c) => c.name)) })) : null),
         call || toggle ? h('div', { class: 'cluster' }, call, toggle) : null),
-      banner, listEl, box.el,
-      !isOwner() ? h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-lock'), h('span', {}, CH.ownerOnlyClose)) : null);
+      body, box.el);
     const reread = async () => {
       await api('mark_conversation_read', { p_conversation: conv.id });
       const l = await api('owner_conversations', { p_company: S.company, p_filter: S.chat.filter });
@@ -1841,8 +1902,10 @@ async function viewChats(main, id, live) {
       closed = c.closed;
       banner.hidden = !closed;
       if (c.messages.length !== messages.length || c.messages.some((m, i) => m.id !== messages[i]?.id)) {
+        const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
         messages = c.messages;
         put(listEl, bubbleList(messages));
+        if (atEnd) toEnd();
         if (messages.some((m) => !m.mine && !m.read)) await reread();
       }
     }, CHAT_POLL_MS);
@@ -1855,15 +1918,17 @@ async function viewChats(main, id, live) {
 
   const head = pageHead(O.chats.title, list.unread_total ? fill(CH.unreadCount, { n: list.unread_total }) : null);
   if (wide) {
-    // thread first (wide column), list beside it
-    put(main, head, h('div', { class: 'split' },
-      threadPane || h('div', { class: 'card' }, emptyState({ iconName: 'i-chat', title: CH.select })),
-      listPane));
+    // list on the start side (right in RTL), thread fills the rest; full height (design.md stage 5)
+    put(main, head, h('div', { class: 'chat-layout' },
+      listPane,
+      threadPane || h('section', { class: 'card chat-pane' }, emptyState({ iconName: 'i-chat', title: CH.select }))));
   } else if (threadPane) {
     put(main, h('a', { class: 'btn btn--plain btn--sm', href: '#/company/chats' }, icon('i-chevron-forward'), h('span', {}, CH.back)), threadPane);
   } else {
     put(main, head, listPane);
   }
+  if (threadPane) requestAnimationFrame(() => { toEndPane(); });
+  function toEndPane() { const b = threadPane.querySelector('.chat-pane__body'); if (b) b.scrollTop = b.scrollHeight; }
 }
 
 // ================================================================ calendar
@@ -2098,11 +2163,115 @@ async function viewSettings(main, _id, live) {
       refresh();
     });
   });
+  let sub = null;
+  try { sub = await loadSub(true); } catch { /* the card is left out; settings still work */ }
+  if (!live()) return;
   put(main, 
     pageHead(O.settings.title),
-    h('div', { class: 'card card--lg' }, h('section', { class: 'form-section' },
-      h('h3', { class: 'form-section__title' }, A.settings.section), h('p', { class: 'form-section__text' }, A.settings.text), form)));
+    h('div', { class: 'stack stack--lg' },
+      sub ? subscriptionCard(sub) : null,
+      h('div', { class: 'card card--lg' }, h('section', { class: 'form-section' },
+        h('h3', { class: 'form-section__title' }, A.settings.section), h('p', { class: 'form-section__text' }, A.settings.text), form))));
+  paintSubBanner(live);
+  const pid = new URLSearchParams(location.hash.split('?')[1] || '').get('pid');
+  if (pid && /^[A-Za-z0-9-]{8,64}$/.test(pid)) checkPlatformPayment(pid, live);
 }
+
+const PSTATE = t.added.platform.states;
+/** The state pill used on the company side and in the platform panel. */
+export function subStatePill(state) {
+  const map = {
+    trial: ['status--scheduled', 'i-clock'], active: ['status--done', 'i-check'], past_due: ['status--waiting', 'i-alert'],
+    expired: ['status--missed', 'i-alert'], suspended: ['status--missed', 'i-x'], canceled: ['status--cancelled', 'i-x'], none: ['status--absent', 'i-minus'],
+  };
+  const [cls, ic] = map[state] || map.none;
+  return h('span', { class: `status ${cls}` }, icon(ic), PSTATE[state] || state);
+}
+
+/** «اشتراك باصنا»: plan, state, paid until / trial end, usage, invoices with «ادفع». Owner only. */
+function subscriptionCard(sub) {
+  const P = t.added.platform;
+  const until = sub.state === 'trial' && sub.trial_ends_on ? [P.trialEndsOn, formatDate(sub.trial_ends_on)]
+    : sub.paid_until ? [P.paidUntilLabel, formatDate(sub.paid_until)] : null;
+  const usage = (n, max, forms) => (max ? fill(forms, { n, max }) : `${n} · ${P.unlimited}`);
+  const invoices = (sub.invoices || []).map((inv) => {
+    const open = ['due', 'overdue'].includes(inv.status);
+    let action = null;
+    if (open && inv.my_pending_payment) {
+      action = button(t.added.pay.checkNow, { onclick: () => checkPlatformPayment(inv.my_pending_payment, () => true) });
+    } else if (open) {
+      action = button(fill(SUB.pay, { amount: money(inv.amount_halalas) }), { kind: 'primary' });
+      action.addEventListener('click', () => payPlatformInvoice(inv, action));
+    }
+    return listRow({
+      iconName: 'i-card',
+      title: fill(P.invoiceNo, { n: inv.invoice_no }),
+      subtitle: `${fill(P.invoicePeriod, { from: formatShortDate(inv.period_start), to: formatShortDate(inv.period_end) })} · ${money(inv.amount_halalas)}`,
+      trailing: action || platformInvoicePill(inv.status),
+    });
+  });
+  return h('section', { class: 'card card--lg stack', 'data-sub-card': sub.state },
+    h('div', { class: 'row row--between' }, h('h3', { class: 'card__title' }, SUB.title), subStatePill(sub.state)),
+    subBanner(sub, { withAction: false }),
+    h('dl', { class: 'kv' },
+      h('dt', {}, SUB.plan), h('dd', {}, sub.plan_name || '—'),
+      until ? h('dt', {}, until[0]) : null, until ? h('dd', {}, until[1]) : null,
+      h('dt', {}, SUB.usage), h('dd', {}, h('span', { class: 'stack stack--xs' },
+        h('span', {}, usage(sub.usage.students, sub.max_students, SUB.students)),
+        h('span', {}, usage(sub.usage.buses, sub.max_buses, SUB.buses))))),
+    invoices.length ? listGroup({ header: SUB.invoices, rows: invoices, footer: SUB.vatIncluded })
+      : h('p', { class: 'text-subhead text-secondary' }, SUB.noInvoices));
+}
+
+export function platformInvoicePill(status) {
+  const P = t.added.platform;
+  const map = {
+    paid: ['status--done', 'i-check', t.platform.invoices.paid], due: ['status--waiting', 'i-clock', t.platform.invoices.due],
+    overdue: ['status--missed', 'i-alert', P.overdue], canceled: ['status--cancelled', 'i-x', P.canceled],
+  };
+  const [cls, ic, label] = map[status] || map.due;
+  return h('span', { class: `status ${cls}` }, icon(ic), label);
+}
+
+/** Opens Tap for a platform invoice (pay-create, kind platform). The server sets the amount. */
+function payPlatformInvoice(inv, btn) {
+  return openTapPayment({ kind: 'platform', invoice_id: inv.id }, btn, async () => {
+    const sub = await loadSub(true);
+    toast(fill(SUB.paid, { date: formatDate(sub.paid_until) }));
+    refresh();
+  });
+}
+
+/** Back from Tap (#/company/settings?pid=…): ask the server to check with Tap, then poll our row for ~30 s. */
+async function checkPlatformPayment(pid, live) {
+  const started = Date.now();
+  let first = true;
+  toast(SUB.checking);
+  while (live() && Date.now() - started < 30_000) {
+    let st;
+    try {
+      st = first ? await ctx.backend.functions('pay-status', { kind: 'platform', payment_id: pid }) : await api('my_platform_payment', { p_payment: pid });
+    } catch (ex) {
+      if (ex?.code === 'not_found') { history.replaceState(null, '', '#/company/settings'); return; }
+    }
+    first = false;
+    if (st && (st.status === 'captured' || st.invoice_status === 'paid')) {
+      toast(fill(SUB.paid, { date: formatDate(st.paid_until) }));
+      break;
+    }
+    if (st && ['failed', 'canceled'].includes(st.status)) { toast(SUB.notPaid, { danger: true }); break; }
+    if (st && st.status === 'refund_due') { toast(t.added.payRefund.returnBody); break; }
+    await new Promise((r) => setTimeout(r, 3000));
+    if (Date.now() - started >= 30_000) toast(SUB.pendingLater);
+  }
+  if (!live()) return;
+  history.replaceState(null, '', '#/company/settings');
+  S.sub = null;
+  refresh();
+}
+
+/** Dashboard builders shared with the platform panel (platform.js). */
+export const dash = { pageHead, button, section, table, field, input, select, textarea, put, act, formSheet, activeStatus, clean, money, parseRiyals, riyals, userCell };
 
 const VIEWS = {
   overview: viewOverview,

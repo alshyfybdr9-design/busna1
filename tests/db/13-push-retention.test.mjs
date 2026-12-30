@@ -6,7 +6,7 @@ import { withDb, IDS, pgError } from './helpers.mjs';
 const DENIED = pgError('42501');
 const P256 = 'B' + 'A'.repeat(86);          // 87 chars = 65 bytes base64url (shape only)
 const AUTH = 'Q'.repeat(22);                // 16 bytes
-const sub = (n) => ({ p_endpoint: `https://push.example.test/send/${n}`, p_key: P256, p_auth: AUTH, p_user_agent: 'test' });
+const sub = (n) => ({ p_endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, p_key: P256, p_auth: AUTH, p_user_agent: 'test' });
 const addNote = (db, uid, kind, over = {}) => db.admin(
   `insert into public.notifications(company_id, user_id, student_id, kind, data, deliver_after, created_at, canceled_at, sent_at)
    values ($1, $2, $3, $4, $5, coalesce($6, now()), coalesce($7, now()), $8, $9) returning id`,
@@ -26,7 +26,7 @@ test('push subscriptions: own rows only, one per company of the user, validated,
   assert.deepEqual(rows, [{ user_id: IDS.parentB1, company_id: IDS.companyB }]);
   assert.equal(await db.rpc(IDS.parentB1, 'remove_push_subscription', { p_endpoint: sub(1).p_endpoint }), 1);
   // validation
-  for (const bad of [{ p_endpoint: 'http://push.example.test/x' }, { p_endpoint: 'javascript:alert(1)' }, { p_key: 'short' },
+  for (const bad of [{ p_endpoint: 'http://fcm.googleapis.com/x' }, { p_endpoint: 'https://evil.example/x' }, { p_endpoint: 'https://10.0.0.5/x' }, { p_endpoint: 'https://fcm.googleapis.com:8443/x' }, { p_endpoint: 'javascript:alert(1)' }, { p_key: 'short' },
     { p_auth: 'a b' }, { p_endpoint: 'https://' + 'a'.repeat(1000) }]) {
     await assert.rejects(db.rpc(IDS.parentA1, 'save_push_subscription', { ...sub(2), ...bad }), pgError('invalid_input'), JSON.stringify(bad));
   }
@@ -118,7 +118,8 @@ test('retention: positions, rate limits, trip events, messages, notifications, a
   assert.equal((await db.admin(`select count(*)::int n from public.trip_events`))[0].n, before - 1);
   // the daily wrapper runs them all; nothing left to purge now
   const r = (await db.admin(`select app.retention() r`))[0].r;
-  assert.deepEqual(Object.keys(r).sort(), ['audit', 'invites', 'messages', 'notifications', 'positions', 'push_subscriptions', 'rate_limits', 'trip_events']);
+  assert.deepEqual(Object.keys(r).sort(), ['audit', 'invites', 'medical_notes', 'messages', 'notifications', 'positions', 'push_subscriptions',
+    'rate_limits', 'trip_events', 'trips']);
   for (const k of ['audit', 'invites', 'messages', 'notifications', 'push_subscriptions', 'trip_events']) assert.equal(r[k], 0, k);
   // clients cannot run them; locally there is no pg_cron, so nothing is scheduled
   for (const who of [IDS.ownerA, IDS.parentA1]) {
@@ -128,4 +129,43 @@ test('retention: positions, rate limits, trip events, messages, notifications, a
   }
   assert.equal((await db.admin(`select app.schedule_jobs() s`))[0].s, 'pg_cron not installed: nothing scheduled');
   assert.equal((await db.admin(`select app.call_edge('push-send') s`))[0].s, null);
+}));
+
+test('round 4: archived children\'s medical notes (P5-1), trips older than 400 days (P5-4), push host allowlist (P5-2)', () => withDb(async (db) => {
+  // P5-1: 30 days after archiving, the note goes; audited without text; active children keep theirs
+  await db.rpc(IDS.ownerA, 'set_student_status', { p_student: IDS.sara, p_status: 'inactive' });
+  assert.equal((await db.admin(`select app.purge_medical_notes() n`))[0].n, 0, 'purged before 30 days');
+  await db.admin(`update public.students set updated_at = now() - interval '31 days' where id = $1`, [IDS.sara]);
+  assert.equal((await db.admin(`select app.purge_medical_notes() n`))[0].n, 1);
+  assert.equal((await db.admin(`select medical_notes_enc is null gone from public.students where id = $1`, [IDS.sara]))[0].gone, true);
+  const [au] = await db.admin(`select data from public.audit_log where action = 'medical.purged' and entity_id = $1`, [IDS.sara]);
+  assert.doesNotMatch(JSON.stringify(au.data), /حساسية|الفول/);
+  // P5-4: an old trip goes with its handover records and alerts; a running trip never does
+  const [t] = await db.admin(`select id, route_id, bus_id from public.trips where company_id = $1 limit 1`, [IDS.companyA]);
+  const [old] = await db.admin(`insert into public.trips(company_id, route_id, bus_id, service_date, direction, status)
+    values ($1, $2, $3, app.today_riyadh() - 401, 'to_school', 'completed') returning id`, [IDS.companyA, t.route_id, t.bus_id]);
+  await db.admin(`insert into public.trip_students(company_id, trip_id, student_id, status, handed_to_name)
+    values ($1, $2, $3, 'expected', 'خالد الجار')`, [IDS.companyA, old.id, IDS.omar]);
+  await db.admin(`insert into public.alerts(company_id, trip_id, kind) values ($1, $2, 'emergency')`, [IDS.companyA, old.id]);
+  const [run] = await db.admin(`insert into public.trips(company_id, route_id, bus_id, service_date, direction, status)
+    values ($1, $2, $3, app.today_riyadh() - 402, 'to_home', 'in_progress') returning id`, [IDS.companyA, t.route_id, t.bus_id]);
+  assert.equal((await db.admin(`select app.purge_trips() n`))[0].n, 1);
+  assert.equal((await db.admin(`select count(*)::int n from public.trip_students where trip_id = $1`, [old.id]))[0].n, 0);
+  assert.equal((await db.admin(`select count(*)::int n from public.alerts where trip_id = $1`, [old.id]))[0].n, 0);
+  assert.equal((await db.admin(`select count(*)::int n from public.trips where id = $1`, [run.id]))[0].n, 1);
+  for (const who of [IDS.ownerA, IDS.parentA1]) {
+    await assert.rejects(db.as(who, `select app.purge_medical_notes()`), DENIED);
+    await assert.rejects(db.as(who, `select app.purge_trips()`), DENIED);
+  }
+  // P5-2: browsers' push services only
+  for (const ep of ['https://fcm.googleapis.com/fcm/send/a', 'https://updates.push.services.mozilla.com/wpush/v2/a',
+    'https://web.push.apple.com/QA', 'https://wns2-par02p.notify.windows.com/w/?token=a']) {
+    assert.equal((await db.rpc(IDS.parentA1, 'save_push_subscription', { ...sub(40), p_endpoint: ep })).ok, true, ep);
+  }
+  for (const ep of ['https://127.0.0.1/x', 'https://169.254.169.254/latest/', 'https://fcm.googleapis.com.evil.example/x',
+    'https://user@fcm.googleapis.com/x', 'https://fcm.googleapis.com:8443/x', 'https://[::1]/x', 'https://push.services.mozilla.com.evil/x']) {
+    await assert.rejects(db.rpc(IDS.parentA1, 'save_push_subscription', { ...sub(41), p_endpoint: ep }), pgError('invalid_input'), ep);
+  }
+  await assert.rejects(db.admin(`insert into public.push_subscriptions(company_id, user_id, endpoint, p256dh, auth)
+    values ($1, $2, 'https://evil.example/x', 'k', 'a')`, [IDS.companyA, IDS.parentA1]), /check constraint/);
 }));

@@ -6,13 +6,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tx, actAs, asAdmin, dbReachable } from './helpers.mjs';
 import { twoCompanies } from './fixtures.mjs';
-import { handlePayCreate, handleWebhook, handlePayStatus, RpcError } from '../../supabase/functions/_shared/handlers.ts';
+import { handlePayCreate, handleWebhook, handlePayStatus, handlePayReconcile, RpcError } from '../../supabase/functions/_shared/handlers.ts';
 import { webhookHashInput, hmacSha256Hex, safeEqualHex, chargeMatches, isTapPayUrl } from '../../supabase/functions/_shared/tap.ts';
 
 const up = await dbReachable();
 const t = (name, fn) => test(name, { skip: !up && 'database busna_schools not reachable' }, fn);
 
 const APP = 'https://app.busna.test';
+const CRON = 'test-only-cron-secret-0123456789abcdef';
 const KEYS = { A: 'test-only-key-company-A-not-real', B: 'test-only-key-company-B-not-real' };
 
 /** In-memory Tap: each charge belongs to the account (key) that created it. */
@@ -27,7 +28,7 @@ function fakeTap() {
     const path = new URL(url).pathname;
     if (init.method === 'POST' && path.endsWith('/charges')) {
       const id = `chg_TS${String(++tap.n).padStart(8, '0')}`;
-      const ch = { id, status: 'INITIATED', amount: body.amount, currency: body.currency, metadata: body.metadata,
+      const ch = { id, status: 'INITIATED', live_mode: true, amount: body.amount, currency: body.currency, metadata: body.metadata,
         reference: { gateway: '', payment: '' }, transaction: { url: tap.urlFor(id), created: String(1767000000000 + tap.n) }, _key: key };
       tap.charges.set(id, ch);
       return send(200, ch);
@@ -38,7 +39,7 @@ function fakeTap() {
     return send(404, { errors: [{ code: '404', description: 'not found' }] });
   };
   /** A charge made directly in some Tap account (e.g. by another company's owner). */
-  tap.make = (key, fields) => { const id = `chg_TS${String(++tap.n).padStart(8, '0')}`; const ch = { id, status: 'CAPTURED', reference: {}, transaction: { created: '1' }, ...fields, _key: key }; tap.charges.set(id, ch); return ch; };
+  tap.make = (key, fields) => { const id = `chg_TS${String(++tap.n).padStart(8, '0')}`; const ch = { id, status: 'CAPTURED', live_mode: true, reference: {}, transaction: { created: '1' }, ...fields, _key: key }; tap.charges.set(id, ch); return ch; };
   return tap;
 }
 
@@ -77,6 +78,8 @@ function depsFor(c, tap, logs) {
     serviceRpc: (fn, args) => run('service_role', null, fn, args),
     userRpc: (jwt, fn, args) => run('authenticated', jwt, fn, args),   // the "JWT" is the user id here
     log: (event, data) => logs.push(JSON.stringify({ event, ...(data || {}) })),
+    cronSecret: CRON,
+    sleep: async () => {},
   };
 }
 
@@ -360,4 +363,43 @@ t('Tap hashstring: documented field order and SAR rounding; constant-time compar
   assert.equal(chargeMatches({ ...ok, amount: -350 }, ctx), 'amount');
   assert.equal(chargeMatches({ ...ok, metadata: { ...ok.metadata, company_id: 'other' } }, ctx), 'metadata');
   assert.equal(chargeMatches(ok, { ...ctx, tap_charge_id: 'chg_OTHER' }), 'charge_id');
+});
+
+// ------------------------------------------------------------------------------ pay-reconcile (round 4)
+t('pay-reconcile: only the cron secret (constant-time), settles a capture whose webhook was lost, returns counts only', async () => {
+  await tx(async (c) => {
+    const { A, inv } = await setup(c);
+    const tap = fakeTap(); const logs = []; const deps = depsFor(c, tap, logs);
+    const invoice = await inv(A);
+    const page = await call(handlePayCreate, req({ invoice_id: invoice }, { jwt: A.parent }), deps);
+    const id = page.body.url.split('/').pop();
+    tap.charges.get(id).status = 'CAPTURED';                       // paid at Tap; the webhook never came
+    await c.query(`update public.payments set updated_at = now() - interval '6 minutes' where invoice_id=$1`, [invoice]);
+    for (const h of [{}, { authorization: 'Bearer wrong' }, { authorization: `Bearer ${CRON}x` }, { authorization: `Bearer ${A.parent}` }]) {
+      const r = await call(handlePayReconcile, req({}, { headers: h }), deps);
+      assert.equal(r.status, 401, JSON.stringify(h));
+    }
+    assert.equal(await invStatus(c, invoice), 'due');
+    const ok = await call(handlePayReconcile, req({}, { headers: { authorization: `Bearer ${CRON}` } }), deps);
+    assert.equal(ok.status, 200);
+    assert.deepEqual(Object.keys(ok.body).sort(), ['changed', 'checked', 'errors', 'expired', 'stuck']);
+    assert.equal(await invStatus(c, invoice), 'paid');
+    const noSecret = await call(handlePayReconcile, req({}, { headers: { authorization: 'Bearer ' } }), { ...deps, cronSecret: undefined });
+    assert.equal(noSecret.status, 401, 'an unset CRON_SECRET must not open the endpoint');
+    assert.ok(![...logs, ok.text].join(' ').includes(KEYS.A));
+  });
+});
+
+t('pay-create / webhook refuse a charge of the other Tap mode (live company, test charge)', async () => {
+  await tx(async (c) => {
+    const { A, inv } = await setup(c);
+    const tap = fakeTap(); const deps = depsFor(c, tap, []);
+    const invoice = await inv(A);
+    const page = await call(handlePayCreate, req({ invoice_id: invoice }, { jwt: A.parent }), deps);
+    const ch = tap.charges.get(page.body.url.split('/').pop());
+    Object.assign(ch, { status: 'CAPTURED', live_mode: false });
+    const body = { ...ch }; delete body._key;
+    await call(handleWebhook, await signed(body, KEYS.A), deps);
+    assert.equal(await invStatus(c, invoice), 'due', 'a test-mode capture paid a live company invoice');
+  });
 });

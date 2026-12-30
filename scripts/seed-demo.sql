@@ -24,16 +24,23 @@ insert into auth.users(id, phone) values
 
 insert into public.platform_admins(user_id) values ('f0000000-0000-4000-8000-000000000001');
 
-insert into public.plans(id, code, name, price_per_student_halalas, max_students) values
-  ('f1000000-0000-4000-8000-000000000001', 'basic', 'الباقة الأساسية', 1500, 300);
+insert into public.plans(id, name, price_month_halalas, price_term_halalas, max_students, max_buses, features) values
+  ('f1000000-0000-4000-8000-000000000001', 'الباقة الأساسية', 50000, 135000, 300, 10, '{"payments": true, "messages": true}'),
+  ('f1000000-0000-4000-8000-000000000002', 'الباقة المبدئية', 20000, null, 60, 3, '{"payments": false, "messages": true}');
 
 insert into public.companies(id, name, phone, city) values
   ('a0000000-0000-4000-8000-000000000001', 'نقل الواحة (تجريبي)',   '+966500000101', 'الرياض'),
   ('b0000000-0000-4000-8000-000000000001', 'مسارات الشمال (تجريبي)', '+966500000201', 'الرياض');
 
-insert into public.company_subscriptions(company_id, plan_id, status, starts_on) values
-  ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'active', app.today_riyadh() - 30),
-  ('b0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'trial',  app.today_riyadh() - 3);
+-- A: paid until the end of next month; B: on a 14-day trial (11 days left)
+insert into public.company_subscriptions(id, company_id, plan_id, starts_on, billing_period, trial_ends_on, paid_until) values
+  ('f2000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001',
+   app.today_riyadh() - 60, 'month', null, app.today_riyadh() + 20),
+  ('f2000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001',
+   app.today_riyadh() - 3, 'month', app.today_riyadh() + 11, null);
+
+-- the platform's Tap account runs in TEST mode locally (Vault tap_secret_platform below is a local fake)
+insert into public.app_settings(key, value) values ('platform_tap_live_mode', 'false');
 
 insert into public.memberships(company_id, user_id, role, full_name, phone) values
   ('a0000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000001', 'owner',     'فهد التجريبي',   '+966500000101'),
@@ -167,8 +174,19 @@ update public.companies set tap_live_mode = false
 -- local tests talk to a mock Tap server, never to Tap.
 insert into vault.secrets(name, secret, description) values
   ('tap_secret_a0000000-0000-4000-8000-000000000001', 'local-fake-tap-key-company-a', 'LOCAL DEV ONLY, not a Tap key'),
-  ('tap_secret_b0000000-0000-4000-8000-000000000001', 'local-fake-tap-key-company-b', 'LOCAL DEV ONLY, not a Tap key')
+  ('tap_secret_b0000000-0000-4000-8000-000000000001', 'local-fake-tap-key-company-b', 'LOCAL DEV ONLY, not a Tap key'),
+  ('tap_secret_platform', 'local-fake-tap-key-platform', 'LOCAL DEV ONLY, not a Tap key')
 on conflict (name) do nothing;
+
+-- Stage 6: platform invoices of company A (last period paid, next period due).
+insert into public.platform_invoices(id, company_id, subscription_id, amount_halalas, status, period_start, period_end,
+                                     plan_id, plan_name, billing_period, due_on, paid_at) values
+  ('f3000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000001',
+   50000, 'paid', app.today_riyadh() - 11, app.today_riyadh() + 20, 'f1000000-0000-4000-8000-000000000001', 'الباقة الأساسية',
+   'month', app.today_riyadh() - 4, now() - interval '12 days'),
+  ('f3000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000001', 'f2000000-0000-4000-8000-000000000001',
+   50000, 'due', app.today_riyadh() + 21, app.today_riyadh() + 50, 'f1000000-0000-4000-8000-000000000001', 'الباقة الأساسية',
+   'month', app.today_riyadh() + 5, null);
 
 -- Stage 5: one conversation (أبو سارة ↔ company A). The last company message is unread.
 insert into public.conversations(id, company_id, guardian_id, last_message_at) values

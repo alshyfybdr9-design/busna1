@@ -178,3 +178,8 @@ test('F-2 submit_medical_note: guardian only, needs consent, encrypted, never re
   const rep = await db.rpc(IDS.ownerA, 'owner_report', { p_company: IDS.companyA, p_kind: 'audit', p_from: today, p_to: today });
   assert.ok(JSON.stringify(rep).includes('medical.set_by_guardian'));
 }));
+
+test('P5-5 the message filter also strips U+061C, U+2028, U+2029 and U+FEFF', () => withDb(async (db) => {
+  const m = await db.rpc(IDS.parentA1, 'send_message', { p_company: IDS.companyA, p_body: 'رقم \u061C123\u2028\u2029\uFEFF الحساب' });
+  assert.equal(m.body, 'رقم 123 الحساب');
+}));

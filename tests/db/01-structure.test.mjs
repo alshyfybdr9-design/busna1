@@ -66,7 +66,7 @@ test('tenant tables carry company_id NOT NULL', () => withDb(async (db) => {
   const rows = await db.admin(`
     select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where n.nspname = 'public' and c.relkind = 'r'
-       and c.relname not in ('plans', 'companies', 'platform_admins', 'audit_log', 'profiles', 'user_consents')
+       and c.relname not in ('plans', 'companies', 'platform_admins', 'audit_log', 'profiles', 'user_consents', 'app_settings')
        and not exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attname = 'company_id' and a.attnotnull)`);
   assert.deepEqual(rows, []);
 }));

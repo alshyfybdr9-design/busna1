@@ -22,7 +22,7 @@ async function browser(n) {
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const pub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
   const auth = crypto.getRandomValues(new Uint8Array(16));
-  return { endpoint: `https://push.example.test/send/${n}`, p256dh: b64uEncode(pub), auth: b64uEncode(auth), priv: pair.privateKey, authRaw: auth, pubRaw: pub };
+  return { endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, p256dh: b64uEncode(pub), auth: b64uEncode(auth), priv: pair.privateKey, authRaw: auth, pubRaw: pub };
 }
 
 async function hkdf(salt, ikm, info, len) {
@@ -56,13 +56,13 @@ test('Web Push encryption matches the RFC 8291 example; VAPID JWT verifies (RFC 
     'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN');
 
   const v = await vapidKeys();
-  const h = await vapidAuthorization('https://push.example.test/send/abc?x=1', v, 1_800_000_000);
+  const h = await vapidAuthorization('https://fcm.googleapis.com/fcm/send/abc?x=1', v, 1_800_000_000);
   const m = /^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=(.+)$/.exec(h);
   assert.ok(m, h);
   assert.equal(m[4], v.publicKey);
   assert.deepEqual(JSON.parse(new TextDecoder().decode(b64uDecode(m[1]))), { typ: 'JWT', alg: 'ES256' });
   assert.deepEqual(JSON.parse(new TextDecoder().decode(b64uDecode(m[2]))),
-    { aud: 'https://push.example.test', exp: 1_800_000_000 + 43200, sub: 'mailto:push@example.test' });
+    { aud: 'https://fcm.googleapis.com', exp: 1_800_000_000 + 43200, sub: 'mailto:push@example.test' });
   assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, v.verifyKey, b64uDecode(m[3]), enc.encode(`${m[1]}.${m[2]}`)));
 });
 
@@ -154,3 +154,16 @@ test('push-send: secret required; due notifications pushed and decryptable; 404/
   await handlePushSend(new Request('https://x/push-send', { method: 'POST', headers: { Authorization: `Bearer ${SECRET}` } }), deps);
   assert.deepEqual(seen.map((s) => [s.dev, s.payload.title]).sort(), [['err', 'عمر في الباص'], ['ok', 'عمر في الباص']]);
 }));
+
+test('P5-2 sendPush contacts only the browsers\' push services (no SSRF)', async () => {
+  const { sendPush, pushEndpointOk } = await import('../../supabase/functions/_shared/webpush.ts');
+  for (const ep of ['https://fcm.googleapis.com/fcm/send/a', 'https://updates.push.services.mozilla.com/wpush/v2/a',
+    'https://web.push.apple.com/QA', 'https://wns2-par02p.notify.windows.com/w/?token=a']) assert.equal(pushEndpointOk(ep), true, ep);
+  for (const ep of ['http://fcm.googleapis.com/a', 'https://127.0.0.1/x', 'https://10.0.0.5/x', 'https://[::1]/x',
+    'https://fcm.googleapis.com:443/x', 'https://user@fcm.googleapis.com/x', 'https://fcm.googleapis.com.evil.example/x',
+    'https://evil.example/fcm.googleapis.com', 'javascript:alert(1)', '']) assert.equal(pushEndpointOk(ep), false, ep);
+  let called = 0;
+  const fetchFn = async () => { called++; return new Response(null, { status: 201 }); };
+  await assert.rejects(sendPush(fetchFn, { endpoint: 'https://169.254.169.254/latest/', p256dh: 'x', auth: 'y' }, {}, {}), /bad_endpoint/);
+  assert.equal(called, 0);
+});

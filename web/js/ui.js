@@ -124,10 +124,17 @@ export function errorText(err) {
     case 'invoice_not_payable': return A.invoiceNotPayable;
     case 'payment_pending': return A.paymentPending;
     case 'tap_key_missing':
+    case 'tap_key_mode':
     case 'pay_unavailable': return A.payUnavailable;
     case 'discount_too_big': return A.discountTooBig;
     case 'message_too_long': return t.parent.messages.tooLong;
     case 'conversation_closed': return t.parent.messages.blocked;
+    case 'subscription_inactive': return A.subscriptionInactive;
+    case 'plan_limit': return A.planLimit;
+    case 'feature_off': return A.featureOff;
+    case 'name_taken': return A.nameTaken;
+    case 'invalid_plan': return A.invalidPlan;
+    case 'invoice_open': return A.invoiceOpen;
     default: return t.errors.generic;
   }
 }
@@ -254,9 +261,9 @@ export function listGroup({ header = null, footer = null, rows = [], id = null }
 }
 
 export function listRow({ href = null, onclick = null, iconName = null, iconTone = 'soft', title, subtitle = null,
-  value = null, chevron = !!(href || onclick), tall = false, danger = false, action = false, trailing = null, titleClass = '' }) {
+  value = null, chevron = !!(href || onclick), tall = false, danger = false, action = false, trailing = null, titleClass = '', rowClass = '' }) {
   const tag = href ? 'a' : onclick ? 'button' : 'div';
-  const cls = ['list-row', tall && 'list-row--tall', danger && 'list-row--danger', action && 'list-row--action'].filter(Boolean).join(' ');
+  const cls = ['list-row', tall && 'list-row--tall', danger && 'list-row--danger', action && 'list-row--action', rowClass].filter(Boolean).join(' ');
   const el = h(tag, { class: cls, href, type: tag === 'button' ? 'button' : null },
     iconName ? h('span', { class: `list-row__icon${iconTone ? ` list-row__icon--${iconTone}` : ''}` }, icon(iconName)) : null,
     h('span', { class: 'list-row__body' },

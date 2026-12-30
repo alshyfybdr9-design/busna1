@@ -20,6 +20,7 @@
 import { buildOwnerWorld, ownerRpcs } from './demo-owner.js';
 import { buildParentPay, parentPayRpcs, buildOwnerPay, ownerPayRpcs } from './demo-pay.js';
 import { buildChatWorld, chatRpcs } from './demo-chat.js';
+import { buildPlatformWorld, platformRpcs, platformFunctions } from './demo-platform.js';
 
 const KEY = 'busna.demo.session';
 const MIN = 60_000;
@@ -657,6 +658,15 @@ export function createDemoBackend(ApiError) {
     companyMember: meOwner,
   }));
 
+  // stage 6: the platform owner panel (0500000001) and the company's own subscription (demo-platform.js)
+  let platformWorld = null;
+  const PFW = () => { if (!platformWorld) platformWorld = buildPlatformWorld(COMPANY); return platformWorld; };
+  Object.assign(rpcs, platformRpcs({
+    PW: PFW, fail, isAdmin: () => read().phone === '+966500000001', companyMember: meOwner, companyId: COMPANY.id,
+    usage: () => ({ students: OW().students.filter((x) => x.status === 'active').length, buses: OW().buses.filter((b) => b.is_active).length }),
+  }));
+  const platformEdge = platformFunctions({ PW: PFW, fail, companyMember: meOwner, companyId: COMPANY.id });
+
   // N-1: 0500000120 was invited as a driver; the invite shows after sign-in until accepted or declined
   let inviteState = 'open';
   const INVITED = '+966500000120';
@@ -723,7 +733,7 @@ export function createDemoBackend(ApiError) {
       await wait(400);
       if (!navigator.onLine) throw new ApiError('network');
       if (!read()) throw new ApiError('session_expired');
-      const fn = edge[name];
+      const fn = body?.kind === 'platform' ? platformEdge[name] : edge[name];
       if (!fn) throw new ApiError('not_found');
       return structuredClone(fn(body));
     },
