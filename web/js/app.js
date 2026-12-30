@@ -4,6 +4,7 @@
 import { t, fill, seconds } from './copy.js';
 import { h, clear, normalizeDigits, digitsOnly, normalizeSaudiPhone, formatPhoneLocal, formatDate } from './util.js';
 import { getBackend, clearLocalAppData, ApiError } from './supabase.js';
+import { getSegment, viewStart, viewUniGender, viewUniSoon, universityUrl, changeSegmentLink } from './start.js';
 import {
   icon, fillNodes, ltr, toast, errorText, setBusy, setFieldError, compactTopbar, render, spinnerPage,
   updateOfflineBar, listGroup, listRow, confirmDialog,
@@ -85,7 +86,8 @@ function viewSignIn() {
         h('h1', { class: 'text-large-title' }, t.auth.welcomeTitle),
         h('p', { class: 'text-callout text-secondary' }, t.auth.welcomeBody)),
       form,
-      h('p', { class: 'text-footnote text-secondary' }, t.auth.terms))));
+      h('p', { class: 'text-footnote text-secondary' }, t.auth.terms),
+      h('div', { class: 'start__change' }, changeSegmentLink()))));
 }
 
 function viewOtp() {
@@ -311,7 +313,8 @@ function renderError(err, retry) {
 
 // --------------------------------------------------------------------- router
 
-const PUBLIC_ROUTES = new Set(['/signin', '/otp']);
+const PUBLIC_ROUTES = new Set(['/signin', '/otp', '/start', '/start/uni']);
+let deepLinked = false; // signed out on a deep link (#/join/…, pay return, push): straight to the school sign-in
 
 const ROUTES = {
   '/signin': viewSignIn,
@@ -327,8 +330,27 @@ async function route() {
   leavePlatform();
   const path = (location.hash.replace(/^#/, '').split('?')[0]) || '/home';
   const signedIn = !!(await state.backend.getSession());
-  if (!signedIn && !PUBLIC_ROUTES.has(path)) { location.hash = '#/signin'; return; }
+  if (!signedIn && !PUBLIC_ROUTES.has(path)) {
+    if (path !== '/home') deepLinked = true;
+    location.hash = '#/signin';
+    return;
+  }
   if (signedIn && PUBLIC_ROUTES.has(path)) { location.hash = '#/home'; return; }
+  if (!signedIn && !deepLinked) {
+    // one app entry (stage 10): «وين تدرس؟» until this device has a choice
+    const seg = getSegment();
+    if (path === '/start') return viewStart();
+    if (path === '/start/uni') return viewUniGender();
+    if (!seg) { location.hash = '#/start'; return; }
+    if (seg !== 'school') {
+      const url = await universityUrl(seg);
+      if (url) { location.assign(url); return; }
+      return viewUniSoon();
+    }
+  } else if (!signedIn && (path === '/start' || path === '/start/uni')) {
+    deepLinked = false;
+    return path === '/start' ? viewStart() : viewUniGender();
+  }
   if (await routeParent(path)) return;
   if (await routeCrew(path)) return;
   if (await routeOwner(path)) return;

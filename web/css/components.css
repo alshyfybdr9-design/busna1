@@ -2744,3 +2744,50 @@ button.sheet__grabber:focus-visible { outline-offset: -4px; border-radius: var(-
 .list-row--stop .stop-actions { display: flex; align-items: center; gap: 0; flex: none; }
 .list-row--stop .stop-actions .stack { gap: 0; }
 .list-row--stop .stop-actions .btn--icon { min-inline-size: 40px; inline-size: 40px; }
+
+/* =========================================================================
+   start chooser (code team, stage 10) — web/js/start.js: «وين تدرس؟» → مدرسة / جامعة → طالب / طالبة.
+   Tokens only, no gradients, no green.
+   ========================================================================= */
+.start__brand { display: flex; align-items: center; gap: var(--space-3); }
+.start__mark { display: block; inline-size: 56px; block-size: 56px; }
+.start__name { font-size: var(--text-title-1); font-weight: var(--weight-bold); color: var(--color-text); }
+.start [tabindex="-1"]:focus { outline: none; }   /* headings focused for screen readers, not keyboard targets */
+.start__change { display: flex; justify-content: center; }
+.start-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  inline-size: 100%;
+  min-block-size: 88px;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  color: var(--color-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+.start-choice:hover { border-color: var(--color-border-strong); }
+.start-choice:active { background: var(--color-fill); transform: scale(0.99); }
+.start-choice:focus-visible { outline: 3px solid var(--color-primary); outline-offset: 2px; }
+.start-choice[aria-busy="true"] { opacity: 0.6; pointer-events: none; }
+.start-choice__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 52px;
+  block-size: 52px;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-soft);
+  color: var(--color-on-primary-soft);
+}
+.start-choice__icon .icon { --icon-size: 28px; }
+.start-choice__text { display: grid; gap: var(--space-1); flex: 1 1 auto; min-inline-size: 0; }
+.start-choice__title { font-size: var(--text-title-3); font-weight: var(--weight-bold); line-height: 1.25; }
+.start-choice__hint { font-size: var(--text-subhead); color: var(--color-text-secondary); }
+.start-choice__chevron { flex: none; color: var(--color-text-tertiary); }
+@media (prefers-reduced-motion: reduce) { .start-choice { transition: none; } .start-choice:active { transform: none; } }

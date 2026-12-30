@@ -94,6 +94,14 @@ the real REST API. Everything is local and made up; nothing here is used in prod
   `reject_student_request` and the `child_requests` table; the owner «المدفوعات», «التقويم» and
   «التقارير» tabs (their backend functions stay for now).
 
+## One app entry (stage 10)
+
+- Signed out, with no saved choice, the app first asks «وين تدرس؟»: «مدرسة» goes to this app's sign-in;
+  «جامعة» asks «طالب / طالبة» and opens the separate university app at `universityUrl` from
+  `web/config.js` with `?g=m` or `?g=f` (https only). With no address it shows «تطبيق الجامعة يوصل قريب».
+- The choice is kept on the device (`localStorage` `busna.segment`, kept after sign-out). «مو مدرسة؟ غيّر»
+  on the sign-in screen clears it. Signed-in users and deep links (join, pay return, push) skip the question.
+
 ## Charts (stage 9)
 
 - «نظرة عامة» for the company: «الإيرادات آخر 6 شهور», «الركوب آخر 14 يوم» (ركب / غائب) and «الاشتراكات»

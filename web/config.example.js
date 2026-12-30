@@ -8,4 +8,7 @@ export default {
   // Web Push: the VAPID PUBLIC key (starts with "B", 87 characters). Its private half is the
   // VAPID_PRIVATE_KEY secret of the push-send edge function, never here. Leave as is to keep push off.
   VAPID_PUBLIC_KEY: 'YOUR-VAPID-PUBLIC-KEY',
+  // One app entry: «جامعة» → «طالب / طالبة» opens the SEPARATE university app at this address with
+  // ?g=m or ?g=f added. https only. Leave as is (or empty) and the app shows «تطبيق الجامعة يوصل قريب».
+  universityUrl: 'YOUR-UNIVERSITY-APP-URL',
 };

@@ -38,7 +38,9 @@ function ensureCert() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function startStack({ port = 8443, internalPort = 8444, pgrstPort = 3301, reset = true, verbose = !!process.env.E2E_VERBOSE } = {}) {
+// universityUrl: a made-up https address on the reserved .test domain; browser tests stub it (never a real site)
+export async function startStack({ port = 8443, internalPort = 8444, pgrstPort = 3301, reset = true, verbose = !!process.env.E2E_VERBOSE,
+  universityUrl = 'https://uni.example.test/app' } = {}) {
   const log = verbose ? (m) => console.error(`[e2e] ${m}`) : () => {};
   if (reset) {
     execFileSync('bash', [join(ROOT, 'scripts/db-reset.sh'), '--seed'], { stdio: verbose ? 'inherit' : 'ignore', env: { ...process.env, BUSNA_DB: DB } });
@@ -89,7 +91,7 @@ export async function startStack({ port = 8443, internalPort = 8444, pgrstPort =
   const { cert, key } = ensureCert();
   const gw = await startGateway({
     webDir: join(ROOT, 'web'), postgrestUrl, jwtSecret, dbConfig, httpsPort: port, httpPort: internalPort,
-    cert: await readFile(cert), key: await readFile(key), log,
+    cert: await readFile(cert), key: await readFile(key), universityUrl, log,
   });
 
   const query = async (sql, params) => {

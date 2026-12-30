@@ -1961,6 +1961,24 @@ export const t = {
       payNow: 'سداد الفاتورة',
       staffNote: 'تواصل مع صاحب الشركة للتجديد.',
     },
+    // added by code team (stage 10): one app entry, school or university (before sign-in)
+    start: {
+      title: 'وين تدرس؟',
+      body: 'اختر عشان نوديك للتطبيق المناسب.',
+      school: 'مدرسة',
+      schoolHint: 'النقل المدرسي للأبناء',
+      uni: 'جامعة',
+      uniHint: 'نقل الطلاب والطالبات للجامعة',
+      genderTitle: 'أنت طالب ولا طالبة؟',
+      male: 'طالب',
+      female: 'طالبة',
+      back: 'رجوع',
+      opening: 'نفتح تطبيق الجامعة…',
+      soonTitle: 'تطبيق الجامعة يوصل قريب',
+      soonBody: 'إذا عندك أبناء في المدرسة، اختر «مدرسة».',
+      changeLink: 'مو مدرسة؟ غيّر',
+      changeChoice: 'غيّر الاختيار',
+    },
     // added by code team (stage 9): charts for the company owner and the platform owner
     charts: {
       title: 'الرسوم البيانية',

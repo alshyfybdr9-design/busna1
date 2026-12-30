@@ -197,10 +197,20 @@ export function getBackend() {
   return backendPromise;
 }
 
-/** Clears local app data on sign-out (R-94). Static caches stay; they hold no personal data. */
+/** Public, optional settings from web/config.js (e.g. universityUrl). {} when there is no config (demo). */
+let configPromise = null;
+export function appConfig() {
+  if (!configPromise) {
+    configPromise = import(new URL('../config.js', import.meta.url).href).then((m) => m.default || {}).catch(() => ({}));
+  }
+  return configPromise;
+}
+
+/** Clears local app data on sign-out (R-94). Static caches stay; they hold no personal data.
+ *  The school / university choice (busna.segment) stays: it is a device setting, not personal data. */
 export function clearLocalAppData() {
   try {
-    for (const k of Object.keys(localStorage)) if (k.startsWith('busna')) localStorage.removeItem(k);
+    for (const k of Object.keys(localStorage)) if (k.startsWith('busna') && k !== 'busna.segment') localStorage.removeItem(k);
     for (const k of Object.keys(sessionStorage)) if (k.startsWith('busna')) sessionStorage.removeItem(k);
   } catch { /* storage may be blocked */ }
 }

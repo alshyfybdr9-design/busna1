@@ -61,7 +61,7 @@ export async function openBrowser() {
  * A fresh device. Records every /rest/v1 and /functions/v1 response body (for leak scans) and
  * page errors. Map tiles are blocked; Tap checkout pages are served by a local stub.
  */
-export async function newDevice(browser, stack) {
+export async function newDevice(browser, stack, { segment = 'school' } = {}) {
   const context = await browser.newContext({
     ignoreHTTPSErrors: true, serviceWorkers: 'block', locale: 'ar-SA', timezoneId: 'Asia/Riyadh',
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 1,
@@ -69,6 +69,18 @@ export async function newDevice(browser, stack) {
   });
   await context.route(/tile\.openstreetmap\.org/, (r) => r.fulfill({ status: 200, contentType: 'image/png', body: TILE }));
   await context.route(/^https:\/\/checkout\.tap\.company\//, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>mock tap</title><h1>mock tap checkout</h1>' }));
+  // one app entry (stage 10): devices start with «مدرسة» already chosen unless a test says otherwise
+  // (set once per tab, so a test can still clear it with «مو مدرسة؟ غيّر»)
+  if (segment) {
+    await context.addInitScript((seg) => {
+      try {
+        if (!sessionStorage.getItem('e2e-segment-set')) {
+          sessionStorage.setItem('e2e-segment-set', '1');
+          if (!localStorage.getItem('busna.segment')) localStorage.setItem('busna.segment', seg);
+        }
+      } catch { /* about:blank */ }
+    }, segment);
+  }
   const page = await context.newPage();
   const bodies = [];
   const errors = [];

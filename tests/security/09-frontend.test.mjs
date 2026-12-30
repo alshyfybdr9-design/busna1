@@ -179,6 +179,11 @@ test('R-75 pay.js leaves the app only for https Tap pages (demo page only in dem
     const body = fs.readFileSync(f, 'utf8');
     for (const x of body.matchAll(/location\.(assign|replace)\(([^)]*)\)|window\.open\(|location\.href\s*=/g)) navs.push(`${rel(f)}: ${x[0]}`);
   }
-  assert.deepEqual(navs.filter((n) => !/demo/.test(n)), ['web/js/pay.js: location.assign(r.url)']);
+  // stage 10: the only other navigation is to the university app, whose address comes from the deploy-time
+  // web/config.js (universityUrl, https only, no credentials) through start.js universityUrl().
+  assert.deepEqual(navs.filter((n) => !/demo/.test(n)),
+    ['web/js/app.js: location.assign(url)', 'web/js/pay.js: location.assign(r.url)', 'web/js/start.js: location.assign(url)']);
+  for (const f of ['js/app.js', 'js/start.js']) assert.match(src(f), /const url = await universityUrl\(seg\);[\s\S]{0,200}location\.assign\(url\)/, f);
+  assert.match(src('js/start.js'), /u\.protocol !== 'https:' \|\| u\.username \|\| u\.password\) return null/);
   assert.match(s, /if \(!r\?\.url \|\| !payUrlAllowed\(r\.url\)\) throw[\s\S]{0,40}location\.assign\(r\.url\)/);
 });
