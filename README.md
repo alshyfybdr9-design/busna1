@@ -27,6 +27,7 @@ npm run db:reset              # fresh local DB "busna_schools": migrations + mad
 npm test                      # tests/db: functions, RLS, payments, edge-function logic (mock Tap)
 (cd tests/security && npm install && npm test)   # security suite
 npm run serve                 # http://127.0.0.1:8080/index.html?demo=1
+npm run test:e2e              # full-stack: real frontend + PostgREST + local DB "busna_e2e", headless Chromium
 ```
 
 - If PostgreSQL is not running, start it with `service postgresql start`. You can set the connection
@@ -46,6 +47,24 @@ npm run serve                 # http://127.0.0.1:8080/index.html?demo=1
   against a mock Tap server on 127.0.0.1.
 - To use a real Supabase project, copy `web/config.example.js` to `web/config.js` (git-ignored). Put
   only the project URL and the **anon / publishable** key in it. The app refuses a service-role key.
+
+### Full-stack end-to-end tests (dev only)
+
+`npm run test:e2e` runs the **real** frontend (not demo mode) against the real local database, through
+the real REST API. Everything is local and made up; nothing here is used in production.
+
+- `scripts/e2e/stack.mjs` resets its own database (`busna_e2e`, or `BUSNA_E2E_DB`), adds
+  `scripts/e2e/seed-e2e.sql` (two companies, every role, fake names only), then starts:
+  - PostgREST (pinned version, checked against its SHA-256, downloaded once to `scripts/e2e/.bin/`,
+    git-ignored) with a random JWT secret and a random password for its login role;
+  - a Node gateway on `https://127.0.0.1:8443` (self-signed) that serves `web/`, proxies `/rest/v1`, stands
+    in for Supabase Auth (phone OTP with the fixed dev code `123456`, TOTP factors for the platform
+    admin) and runs the edge functions with a mock Tap. `web/config.js` is served virtually for the run.
+- `node scripts/e2e/stack.mjs` starts the same stack by hand and prints its URL.
+- Tests: `tests/e2e/` (Playwright, headless): parent, crew (driver + attendant + owner resolve), owner and
+  staff, platform admin (MFA, suspend), and a cross-company sweep that calls every id-taking function
+  with the other company's ids. Screenshots go to `E2E_SHOTS` (default: a scratch folder).
+- Needs Playwright with Chromium installed globally (`npm i -g playwright && npx playwright install chromium`).
 
 ## Payments in short
 
@@ -97,6 +116,19 @@ npm run serve                 # http://127.0.0.1:8080/index.html?demo=1
   the **platform's** Tap key (same pay-create / webhook / status / reconcile functions, `kind: platform`;
   same signature, re-fetch and live-mode checks). A captured payment marks the invoice paid and moves
   the company's paid-until date to the end of the invoice period.
+
+- **Two-step sign-in (TOTP) is required for the platform panel.** The first time, the panel shows a QR
+  code for an authenticator app; after that every new sign-in asks for the 6-digit code. Without it
+  every platform function answers «mfa_required». Enable MFA (TOTP) in Supabase Auth (see the checklist).
+- «الطلبات والدعم» tab:
+  - **Data requests (P-05).** Parents ask for a copy of their data or for account deletion from
+    «حسابي». The platform owner closes each one. Completing a deletion removes the parent's personal
+    data from every company. Payment records and trip history stay, without the name, and the
+    receivers that parent added go too. Then **delete the user in Supabase Auth** (Authentication →
+    Users) by hand.
+  - **Support contact.** A phone, e-mail and WhatsApp link (`app_settings`
+    `platform_support_phone/email/whatsapp`). Company owners see them in «اشتراك باصنا» and on the
+    suspended / ended banners. An empty field clears it.
 
 ## Before go-live (owner checklist)
 
@@ -158,6 +190,8 @@ supabase db push                                          # migrations
 **Supabase settings** (full list in `docs/security.md` §4):
 - Auth:
   - Phone sign-in only, with anonymous sign-ins off.
+  - Multi-factor: **TOTP enabled** (Authentication → Sign In / Providers → Multi-Factor). The platform
+    panel refuses a session without it (`aal2`).
   - OTP expiry ≤ 300 s.
   - SMS rate limits and CAPTCHA on.
   - SMS geo-restriction to +966.

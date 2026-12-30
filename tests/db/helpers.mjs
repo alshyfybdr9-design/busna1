@@ -50,6 +50,7 @@ class Db {
   constructor(client) {
     this.client = client;
     this.n = 0;
+    this.extraClaims = {}; // e.g. { aal: 'aal1' }; by default the platform admin is aal2 (TOTP done), everyone else aal1
   }
 
   /** Run SQL as the DB owner (superuser), e.g. for fixtures and assertions on raw tables. */
@@ -64,7 +65,7 @@ class Db {
     await c.query(`savepoint ${sp}`);
     try {
       const service = uid === 'service_role';
-      const claims = service ? { role: 'service_role' } : uid ? { sub: uid, role: 'authenticated' } : { role: 'anon' };
+      const claims = service ? { role: 'service_role' } : uid ? { sub: uid, role: 'authenticated', aal: uid === IDS.platformAdmin ? 'aal2' : 'aal1', ...this.extraClaims } : { role: 'anon' };
       await c.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims)]);
       await c.query(service ? 'set local role service_role' : uid ? 'set local role authenticated' : 'set local role anon');
       const res = await c.query(sql, params);

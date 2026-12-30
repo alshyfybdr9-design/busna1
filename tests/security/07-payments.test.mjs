@@ -35,7 +35,12 @@ const MONEY_WRITES = [
   /insert\s+into\s+public\.payments\b[^;]*?\b(status|verified_at|tap_charge_id)\b[^;]*?\)\s*values/i,
   /update\s+public\.fee_invoices\b[^;]*?\bset\b(?:(?!\bwhere\b)[^;])*?(\bstatus\s*=\s*'paid'|\bpaid_at\s*=)/i,
   /update\s+public\.(platform_invoices|company_subscriptions)\b[^;]*?\bset\b(?:(?!\bwhere\b)[^;])*?\b(status|paid_at|amount_halalas)\s*=/i,
+  /update\s+public\.platform_payments\b[^;]*?\bset\b(?:(?!\bwhere\b)[^;])*?\b(status|amount_halalas|tap_charge_id|verified_at|needs_refund)\s*=/i,
+  /insert\s+into\s+public\.platform_payments\b[^;]*?\b(status|verified_at|tap_charge_id)\b[^;]*?\)\s*values/i,
 ];
+// a company's paid-until date: only the platform admin's audited manual change (bank transfer) and service_role
+const PAID_UNTIL = /(update\s+public\.company_subscriptions\b[^;]*?\bset\b(?:(?!\bwhere\b)[^;])*?|insert\s+into\s+public\.company_subscriptions\b[^;]*?)\bpaid_until\b/i;
+const PAID_UNTIL_ROOTS = new Set(['public.platform_set_subscription']);
 // invoice AMOUNT changes a client may reach: only the owner discount path (tested in 13-payments)
 const INVOICE_AMOUNT = /update\s+public\.fee_invoices\b[^;]*?\bset\b(?:(?!\bwhere\b)[^;])*?\bamount_halalas\s*=/i;
 const AMOUNT_ALLOWED = new Set(['app.owner_change_invoice']);
@@ -62,6 +67,7 @@ t('R-71 no function reachable by authenticated/anon (directly or via app.* helpe
       if (MONEY_WRITES.some((re) => re.test(body))) bad.push(`${root} -> ${f}`);
       if (INVOICE_AMOUNT.test(body) && !AMOUNT_ALLOWED.has(f)) bad.push(`${root} -> ${f} (invoice amount)`);
       if (INVOICE_AMOUNT.test(body)) amount.add(root);
+      if (PAID_UNTIL.test(body) && !PAID_UNTIL_ROOTS.has(root)) bad.push(`${root} -> ${f} (paid_until)`);
     }
   }
   assert.deepEqual(bad, [], `client-reachable money writes: ${bad.join(', ')}`);
@@ -71,6 +77,9 @@ t('R-71 no function reachable by authenticated/anon (directly or via app.* helpe
   assert.ok(amount.has('public.discount_invoice'), 'scanner is blind (discount path not seen)');
   // positive control: the scanner does see the service-role writer
   assert.ok(MONEY_WRITES.some((re) => re.test(src.get('public.confirm_tap_charge') || '')), 'scanner is blind (confirm_tap_charge not matched)');
+  assert.ok(MONEY_WRITES.some((re) => re.test(src.get('public.confirm_platform_charge') || '')), 'scanner is blind (confirm_platform_charge)');
+  assert.ok(PAID_UNTIL.test(src.get('public.confirm_platform_charge') || '') && PAID_UNTIL.test(src.get('public.platform_set_subscription') || ''),
+    'scanner is blind (paid_until writers)');
 });
 
 t('R-74 one charge id cannot be recorded twice; one captured payment per invoice', async () => {

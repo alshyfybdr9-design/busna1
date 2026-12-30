@@ -221,9 +221,12 @@ function childCard(c, live) {
     actions.push(h('div', { class: 'child-card__actions' },
       h('a', { class: 'btn btn--primary', href: `#/parent/track/${c.id}` }, icon('i-pin'), h('span', {}, P.home.actionTrack))));
   }
-  actions.push(h('div', { class: 'child-card__actions' },
-    h('a', { class: 'btn btn--secondary', href: `#/parent/absence/${c.id}` }, P.home.actionAbsence),
-    h('a', { class: 'btn btn--secondary', href: `#/parent/history/${c.id}` }, P.home.actionHistory)));
+  // a child with no route yet has no trips: no absence and no history (ux.md §16 #16)
+  if (c.assigned !== false) {
+    actions.push(h('div', { class: 'child-card__actions' },
+      h('a', { class: 'btn btn--secondary', href: `#/parent/absence/${c.id}` }, P.home.actionAbsence),
+      h('a', { class: 'btn btn--secondary', href: `#/parent/history/${c.id}` }, P.home.actionHistory)));
+  }
 
   return h('article', {
     class: `card child-card${st.tone === 'attention' ? ' child-card--alert' : ''}`,
@@ -255,6 +258,21 @@ function sortChildren(list) {
 
 // ------------------------------------------------------------------- home
 
+/** A request the company has not answered yet (ux.md §4.6): name, company, cancel. */
+function pendingRequestCard(r, reload) {
+  const H = P.home;
+  const cancel = h('button', { class: 'btn btn--plain btn--sm', type: 'button' }, P.request.cancelRequest);
+  cancel.addEventListener('click', async () => {
+    if (!await confirmDialog({ title: fill(P.request.cancelConfirm, { name: firstName(r.full_name) }), confirm: P.request.cancelRequest, danger: true })) return;
+    setBusy(cancel, true);
+    try { await rpc('cancel_child_request', { p_student: r.student_id }); reload(); } catch (ex) { setBusy(cancel, false); toast(errorText(ex), { danger: true }); }
+  });
+  return h('article', { class: 'card stack stack--sm', 'data-pending-request': r.student_id },
+    h('p', { class: 'row text-headline' }, icon('i-clock', 'icon--md'), h('span', {}, fill(H.pendingRequest, { name: firstName(r.full_name) }))),
+    h('p', { class: 'text-subhead text-secondary' }, fill(H.pendingRequestBody, { company: r.company_name })),
+    h('div', {}, cancel));
+}
+
 async function viewHome() {
   const s = ctx.session();
   const updated = h('p', { class: 'topbar__subtitle', 'aria-live': 'polite' });
@@ -274,7 +292,7 @@ async function viewHome() {
 
   const load = async () => {
     try {
-      const list = await loadChildren();
+      const [list, asked] = await Promise.all([loadChildren(), rpc('my_child_requests').catch(() => [])]);
       const lives = {};
       await Promise.all(list.filter((c) => c.trackable).map(async (c) => {
         try { lives[c.id] = await rpc('track_child', { p_student: c.id }); } catch { /* ETA is optional */ }
@@ -282,7 +300,10 @@ async function viewHome() {
       clear(errorSlot);
       cards.removeAttribute('aria-busy');
       clear(cards);
-      if (!list.length) {
+      cards.append(...asked.map((r) => pendingRequestCard(r, load)));
+      if (!list.length && asked.length) {
+        cards.append(h('a', { class: 'btn btn--plain', href: '#/parent/link' }, icon('i-plus'), h('span', {}, P.home.addChild)));
+      } else if (!list.length) {
         cards.append(h('div', { class: 'card card--lg' },
           emptyState({
             iconName: 'i-child', title: P.home.emptyTitle, text: P.home.emptyBody,
@@ -348,8 +369,8 @@ async function viewChild(id) {
       listGroup({ header: C.todayTrips, rows: c.today.length ? [tripRow('to_school'), tripRow('to_home')] : [listRow({ title: C.noTripToday })] }),
       listGroup({ rows: [
         listRow({ href: `#/parent/receivers/${c.id}`, iconName: 'i-user-check', title: C.receivers, value: String(c.receivers.length) }),
-        listRow({ href: `#/parent/history/${c.id}`, iconName: 'i-calendar', title: C.history }),
-        listRow({ href: `#/parent/absence/${c.id}`, iconName: 'i-minus', title: C.absences, value: c.absences.length ? String(c.absences.length) : null }),
+        c.assigned !== false ? listRow({ href: `#/parent/history/${c.id}`, iconName: 'i-calendar', title: C.history }) : null,
+        c.assigned !== false ? listRow({ href: `#/parent/absence/${c.id}`, iconName: 'i-minus', title: C.absences, value: c.absences.length ? String(c.absences.length) : null }) : null,
         medical,
         medicalNote,
       ], footer: C.noDriverCall }),
@@ -409,7 +430,7 @@ function medicalNoteSheet(c) {
   s.open();
 }
 
-function medicalSheet(c) {
+function medicalSheet(c, { after = () => viewChild(c.id) } = {}) {
   const CO = t.consent;
   const name = firstName(c.full_name);
   const s = sheetDialog(fill(CO.medicalTitle, { name }), { closeLabel: t.common.close });
@@ -421,7 +442,7 @@ function medicalSheet(c) {
       cache.children = null;
       toast(t.common.saved);
       s.close();
-      viewChild(c.id);
+      after();
     } catch (ex) { toast(errorText(ex), { danger: true }); setBusy(btn, false); }
   };
   const allow = h('button', { class: 'btn btn--primary btn--block', type: 'button' }, CO.medicalAllow);
@@ -434,6 +455,33 @@ function medicalSheet(c) {
     h('p', {}, fill(CO.medicalBody, { name })),
     h('p', { class: 'text-subhead text-secondary' }, fill(CO.medicalWho, { name })),
     h('div', { class: 'btn-stack' }, ...(c.medical_consent ? [withdraw] : [allow, skip]))));
+  s.open();
+  return s;
+}
+
+/** «خلك على علم» once, after the first child is linked (ux.md §4.8). Nothing if not possible or already on. */
+async function notifyPrompt() {
+  const O = t.onboarding;
+  let state = 'unsupported';
+  try { state = await pushState(ctx.backend); } catch { return; }
+  if (!['off', 'default', 'ios-install'].includes(state)) return;
+  const s = sheetDialog(O.notifyTitle, { closeLabel: t.common.close });
+  const later = h('button', { class: 'btn btn--plain btn--block', type: 'button' }, O.notifyLater);
+  later.addEventListener('click', s.close);
+  if (state === 'ios-install') {
+    s.body.append(h('div', { class: 'stack' }, h('p', {}, O.notifyBody), h('p', { class: 'text-subhead text-secondary' }, O.installBodyIos), h('div', { class: 'btn-stack' }, later)));
+  } else {
+    const on = h('button', { class: 'btn btn--primary btn--block', type: 'button' }, O.notifyEnable);
+    on.addEventListener('click', async () => {
+      setBusy(on, true);
+      try {
+        const next = await enablePush(ctx.backend);
+        toast(next === 'on' ? O.notifyOn : O.notifyDenied, { danger: next !== 'on' });
+      } catch (ex) { toast(errorText(ex), { danger: true }); }
+      s.close();
+    });
+    s.body.append(h('div', { class: 'stack' }, h('p', {}, O.notifyBody), h('div', { class: 'btn-stack' }, on, later)));
+  }
   s.open();
 }
 
@@ -519,8 +567,12 @@ async function viewTrack(id) {
     body.append(listGroup({ rows: [
       listRow({ iconName: 'i-route', iconTone: 'neutral', title: P.track.tripLabel, value: tripName(lv.direction) }),
       lv.bus_label ? listRow({ iconName: 'i-bus', iconTone: 'neutral', title: P.track.busLabel, value: lv.bus_label }) : null,
-      listRow({ iconName: 'i-child', iconTone: 'neutral', title: fill(P.track.statusLabel, { name }), value: childStatus(kid, lv).headline }),
-    ] }));
+      // the child's own state with its time («في الباص · من 1:05 م»), not the headline again (ux.md §16 #17)
+      listRow({ iconName: 'i-child', iconTone: 'neutral', title: fill(P.track.statusLabel, { name }),
+        value: (() => { const st = childStatus(kid, lv); return [st.headline, st.caption && st.caption !== st.eta ? st.caption : null].filter(Boolean).join(' · '); })() }),
+    ] }),
+    h('a', { class: 'btn btn--secondary btn--block', href: `#/parent/messages/${kid.company_id}/${kid.id}`, 'data-track-message': '' },
+      icon('i-chat'), h('span', {}, P.track.messageCompany)));
     if (map) {
       const line = lv.direction === 'to_school'
         ? (boarded ? [lv.bus, lv.school] : [lv.bus, lv.stop, lv.school])
@@ -973,6 +1025,14 @@ function notificationText(n) {
       body: fill(N.paymentConfirmed.body, { period: d.period || '', amount: formatAmount(d.amount_halalas) }) };
     case 'payment_failed': return { icon: 'i-alert', danger: true, title: N.paymentFailed.title, body: fill(N.paymentFailed.body, { period: d.period || '' }) };
     case 'message': return { icon: 'i-chat', title: fill(N.newMessage.title, { company: n.company_name }), body: A.messages.inAppBody };
+    case 'corrected': {
+      const CX = t.added.correction;
+      return { icon: 'i-info', danger: d.status === 'no_show', title: fill(CX.notifyTitle, { name }),
+        body: fill(d.status === 'boarded' ? CX.notifyBoarded : CX.notifyNotBoarded, { name, time }) };
+    }
+    case 'child_added': return { icon: 'i-child', title: fill(N.childAdded.title, { name }), body: fill(N.childAdded.body, { name }) };
+    case 'request_rejected': return { icon: 'i-info', title: fill(N.requestRejected.title, { name: firstName(d.name) }),
+      body: fill(N.requestRejected.body, { company: n.company_name || '' }) };
     default: return null;
   }
 }
@@ -1079,6 +1139,30 @@ async function viewSettings() {
 
   const notify = await notificationsSection();
 
+  // P-05: copy of my data / delete my account, with the state of an open request
+  const DR = A.dataRequests;
+  const reqs = await rpc('my_data_requests').catch(() => []);
+  const openReq = (k) => reqs.find((r) => r.kind === k && r.status === 'open');
+  const doneExport = reqs.find((r) => r.kind === 'export' && r.status === 'done');
+  const again = () => viewSettings();
+  const privacyRows = [
+    openReq('export')
+      ? listRow({ iconName: 'i-clock', title: S.dataExport, subtitle: DR.exportPending, onclick: async () => {
+        if (!await confirmDialog({ title: DR.exportCancel, confirm: DR.exportCancel, danger: true })) return;
+        try { await rpc('cancel_data_request', { p_kind: 'export' }); toast(DR.exportCancelled); again(); } catch (ex) { toast(errorText(ex), { danger: true }); }
+      } })
+      : listRow({ iconName: 'i-share', title: S.dataExport, subtitle: doneExport ? fill(DR.exportDone, { date: formatDate(doneExport.closed_at) }) : null,
+        onclick: async () => {
+          try { await rpc('request_data_export'); toast(S.dataExportSent); again(); } catch (ex) { toast(errorText(ex), { danger: true }); }
+        } }),
+    openReq('delete')
+      ? listRow({ iconName: 'i-clock', title: S.deletePending, subtitle: S.deleteCancel, onclick: async () => {
+        if (!await confirmDialog({ title: S.deleteCancel, confirm: S.deleteCancel })) return;
+        try { await rpc('cancel_data_request', { p_kind: 'delete' }); toast(DR.deleteCancelled); again(); } catch (ex) { toast(errorText(ex), { danger: true }); }
+      } })
+      : listRow({ href: '#/parent/delete-account', iconName: 'i-x', title: S.deleteAccount, danger: true }),
+  ];
+
   clear(content).append(...[
     listGroup({ header: S.account, rows: [nameRow, phoneRow], footer: S.phoneChange }),
     notify,
@@ -1089,7 +1173,7 @@ async function viewSettings() {
       segmented('theme', S.appearance, [
         { value: 'auto', label: S.themeAuto }, { value: 'light', label: S.themeLight }, { value: 'dark', label: S.themeDark },
       ], pref, (v) => { localStorage.setItem(THEME_KEY, v); applyTheme(v); })),
-    listGroup({ header: S.privacy, rows: [listRow({ href: '#/parent/privacy', iconName: 'i-shield', title: S.consentView })] }),
+    listGroup({ header: S.privacy, rows: [listRow({ href: '#/parent/privacy', iconName: 'i-shield', title: S.consentView }), ...privacyRows] }),
     ctx.homesOf(s).length > 1 ? listGroup({ rows: [listRow({ href: '#/switch-role', iconName: 'i-users', title: S.switchRole })] }) : null,
     listGroup({ rows: [signOut],
       footer: [fill(S.version, { v: APP_VERSION }), ctx.backend.mode === 'demo' ? A.demoNotice : null].filter(Boolean).join(' · ') }),
@@ -1196,6 +1280,32 @@ function consentCards() {
   ];
 }
 
+/** «طلب حذف الحساب» (ux.md §4.18, P-05): the server refuses while an invoice is unpaid. */
+async function viewDeleteAccount() {
+  const S = P.settings;
+  const note = h('div', { 'aria-live': 'polite' });
+  const send = h('button', { class: 'btn btn--danger btn--block btn--lg', type: 'button' }, S.deleteConfirm);
+  send.addEventListener('click', async () => {
+    setBusy(send, true);
+    try {
+      await rpc('request_account_deletion');
+      toast(S.deleteSent);
+      location.hash = '#/parent/settings';
+    } catch (ex) {
+      setBusy(send, false);
+      if (ex instanceof ApiError && ex.code === 'unpaid_invoices') {
+        clear(note).append(h('div', { class: 'banner banner--warning', role: 'status' }, icon('i-alert'),
+          h('div', { class: 'banner__body' }, h('p', { class: 'banner__text' }, S.deleteBlockedUnpaid))));
+      } else toast(errorText(ex), { danger: true });
+    }
+  });
+  render(compactTopbar(S.deleteTitle, { back: '#/parent/settings' }), h('main', { class: 'page' },
+    h('div', { class: 'stack stack--lg' },
+      h('p', { class: 'text-body' }, S.deleteBody),
+      h('p', { class: 'text-callout text-secondary' }, S.deleteKeep),
+      note, send)));
+}
+
 function viewPrivacy() {
   const s = ctx.session();
   render(compactTopbar(P.settings.consentView, { back: '#/parent/settings' }),
@@ -1257,7 +1367,6 @@ function viewConsent() {
   render(
     compactTopbar(C.title),
     h('main', { class: 'page' }, h('div', { class: 'stack' },
-      h('h1', { class: 'visually-hidden' }, C.title),
       h('p', { class: 'text-callout' }, C.intro),
       ...consentCards(),
       h('div', { class: 'card stack stack--md' },
@@ -1310,7 +1419,87 @@ function viewLink(prefill = '') {
       h('hr', { class: 'divider' }),
       h('section', { class: 'card stack stack--xs' },
         h('h2', { class: 'text-headline' }, L.noCodeTitle),
-        h('p', { class: 'text-subhead text-secondary' }, A.link.noCodeBody)))));
+        h('p', { class: 'text-subhead text-secondary' }, L.noCodeBody),
+        h('a', { class: 'btn btn--secondary', href: '#/parent/request' }, L.noCodeCta)))));
+}
+
+/** «طلب إضافة طالب» (ux.md §4.6): the company reviews it; nothing is linked until it approves. */
+function viewRequest() {
+  const R = P.request;
+  let company = null;
+  let relation = null;
+  const mk = (id, label, control, { hint = null, optional = false } = {}) => {
+    control.id = id;
+    const err = h('p', { class: 'field__error', id: `${id}-err`, hidden: true });
+    const hintEl = hint ? h('p', { class: 'field__hint', id: `${id}-hint` }, hint) : null;
+    control.setAttribute('aria-describedby', [hintEl && `${id}-hint`, `${id}-err`].filter(Boolean).join(' '));
+    const el = h('div', { class: 'field' }, h('label', { class: 'field__label', for: id }, label,
+      optional ? h('span', { class: 'field__optional' }, ` ${t.common.optional}`) : null), control, hintEl, err);
+    return { el, control, err: (text) => setFieldError(el, control, err, text) };
+  };
+  const q = mk('req-company', R.companyLabel, h('input', { class: 'input', type: 'search', autocomplete: 'off', placeholder: R.companyPlaceholder, maxlength: 60 }));
+  const results = h('div', { 'aria-live': 'polite' });
+  const name = mk('req-name', R.nameLabel, h('input', { class: 'input', autocomplete: 'off', placeholder: R.namePlaceholder, maxlength: 80 }));
+  const school = mk('req-school', R.schoolLabel, h('input', { class: 'input', autocomplete: 'off', maxlength: 120 }));
+  const district = mk('req-district', R.districtLabel, h('input', { class: 'input', autocomplete: 'off', maxlength: 80 }), { hint: R.districtHint, optional: true });
+  const note = mk('req-note', R.noteLabel, h('textarea', { class: 'textarea', rows: 2, maxlength: 300 }), { optional: true });
+  const relErr = h('p', { class: 'field__error', role: 'alert', hidden: true });
+  const relField = h('div', { class: 'field' }, h('p', { class: 'field__label' }, A.link.relationLabel),
+    h('div', { class: 'cluster' }, ...chipsWrap([
+      { value: 'father', label: t.common.relations.father }, { value: 'mother', label: t.common.relations.mother },
+      { value: 'guardian', label: t.common.parent }, { value: 'other', label: t.common.relations.other },
+    ], (v) => { relation = v; relField.classList.remove('field--error'); relErr.hidden = true; })),
+    relErr);
+
+  const pick = (c) => {
+    company = c;
+    q.control.value = c.city ? `${c.name} · ${c.city}` : c.name;
+    q.err(null);
+    clear(results);
+  };
+  let timer = 0;
+  let seq = 0;
+  q.control.addEventListener('input', () => {
+    company = null;
+    clearTimeout(timer);
+    const v = q.control.value.trim();
+    if (v.length < 2) { clear(results); return; }
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      let list = [];
+      try { list = await rpc('request_companies', { p_q: v }); } catch (ex) { if (mine === seq) clear(results).append(h('p', { class: 'text-footnote text-danger' }, errorText(ex))); return; }
+      if (mine !== seq) return;
+      clear(results).append(list.length
+        ? listGroup({ rows: list.map((c) => listRow({ iconName: 'i-bus', title: c.name, subtitle: c.city || null, chevron: false, onclick: () => pick(c) })) })
+        : h('p', { class: 'text-footnote text-secondary' }, R.companyNone));
+    }, 300);
+  });
+
+  const btn = h('button', { class: 'btn btn--primary btn--block', type: 'submit' }, R.submit);
+  const form = h('form', { class: 'stack', novalidate: true }, q.el, results, name.el, school.el, district.el, relField, note.el, btn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    let bad = null;
+    if (!company) { q.err(R.companyNone); bad ||= q.control; }
+    if (name.control.value.trim().length < 2) { name.err(R.namePlaceholder); bad ||= name.control; }
+    if (school.control.value.trim().length < 2) { school.err(R.schoolLabel); bad ||= school.control; }
+    if (!relation) { relField.classList.add('field--error'); clear(relErr).append(icon('i-alert'), h('span', {}, A.link.relationRequired)); relErr.hidden = false; }
+    if (bad || !relation) { bad?.focus(); return; }
+    setBusy(btn, true, t.common.saving);
+    try {
+      await rpc('request_child', {
+        p_company: company.id, p_full_name: name.control.value.trim(), p_school_name: school.control.value.trim(),
+        p_district: district.control.value.trim() || null, p_note: note.control.value.trim() || null, p_relation: relation,
+      });
+      toast(R.sent);
+      location.hash = '#/parent';
+    } catch (ex) {
+      setBusy(btn, false);
+      toast(errorText(ex), { danger: true });
+    }
+  });
+  render(compactTopbar(R.title, { back: '#/parent/link' }),
+    h('main', { class: 'page' }, h('div', { class: 'stack stack--lg' }, h('p', { class: 'text-callout' }, R.intro), form)));
 }
 
 function viewLinkConfirm(code, p) {
@@ -1344,6 +1533,9 @@ function viewLinkConfirm(code, p) {
       }
       await ctx.reloadSession();
       cache.children = null;
+      const kids = await loadChildren().catch(() => []);
+      const first = kids.length === 1;
+      const kid = kids.find((x) => x.id === r.student_id);
       const name = firstName(p.student_name);
       // shown on top of Home once it has rendered (render() closes open dialogs)
       afterHome = () => {
@@ -1351,6 +1543,15 @@ function viewLinkConfirm(code, p) {
         const later = h('button', { class: 'btn btn--plain btn--block', type: 'button' }, L.successLater);
         const sh = successSheet({ title: fill(L.success, { name }), text: fill(L.successNext, { name }), actions: [go, later] });
         later.addEventListener('click', sh.close);
+        // first child only: the medical-note consent (§4.7), then notifications (§4.8) — ux.md §16 #18
+        if (first && kid) {
+          sh.dlg.addEventListener('close', () => {
+            if (location.hash !== '#/parent') return;
+            if (kid.medical_consent) { notifyPrompt(); return; }   // another guardian already agreed
+            const m = medicalSheet(kid, { after: () => {} });
+            m.dlg.addEventListener('close', () => { if (location.hash === '#/parent') notifyPrompt(); });
+          });
+        }
       };
       location.hash = '#/parent';
     } catch (ex) {
@@ -1412,7 +1613,9 @@ export async function routeParent(path) {
     case 'settings': return viewSettings(), true;
     case 'messages': return (id ? viewThread(id, parts[3] ? decodeURIComponent(parts[3]) : null) : viewMessages()), true;
     case 'privacy': return viewPrivacy(), true;
+    case 'delete-account': return viewDeleteAccount(), true;
     case 'link': return viewLink(id || ''), true;
+    case 'request': return viewRequest(), true;
     default: location.hash = '#/parent'; return true;
   }
 }

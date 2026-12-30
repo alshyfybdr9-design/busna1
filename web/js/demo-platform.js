@@ -72,7 +72,12 @@ export function buildPlatformWorld(company) {
     { action: 'platform_invoice.paid', entity: 'company', entity_id: 'demo-co-2', company_name: 'مسارات الشمال', data: { invoice_no: 1003 }, at: iso(30 * DAY) },
     { action: 'plan.deactivate', entity: 'plan', entity_id: 'demo-plan-old', plan_name: 'باقة 2025', data: {}, at: iso(60 * DAY) },
   ].map((l, i) => ({ id: i + 1, actor: '+966500000001', ...l }));
-  return { plans, companies, invoices, log, no: () => ++no };
+  const contact = { phone: '+966500000009', email: 'support@busna.example', whatsapp: 'https://wa.me/966500000009' };
+  const dataRequests = [
+    { id: 'demo-dr-1', kind: 'export', status: 'open', created_at: iso(2 * DAY), closed_at: null, phone: '966500000031', companies: [company.name] },
+    { id: 'demo-dr-2', kind: 'delete', status: 'done', created_at: iso(20 * DAY), closed_at: iso(15 * DAY), phone: '966500000032', companies: [company.name] },
+  ];
+  return { plans, companies, invoices, log, contact, dataRequests, no: () => ++no };
 }
 
 /** rpcs for the platform admin (isAdmin) and the company side (company_subscription, my_platform_payment). */
@@ -263,6 +268,31 @@ export function platformRpcs({ PW, fail, isAdmin, companyMember, companyId, usag
     platform_log({ p_limit }) {
       const w = admin();
       return w.log.slice(0, p_limit || 100);
+    },
+    platform_data_requests() {
+      const w = admin();
+      w.dataRequests ||= [];
+      return w.dataRequests.map((r) => ({ ...r }));
+    },
+    platform_complete_data_request({ p_request }) {
+      const w = admin();
+      const r = (w.dataRequests || []).find((x) => x.id === p_request && x.status === 'open') || fail('not_found');
+      Object.assign(r, { status: 'done', closed_at: new Date().toISOString() });
+      return { ok: true, kind: r.kind };
+    },
+    platform_contact() {
+      const c = PW().contact || {};
+      return { phone: c.phone || null, email: c.email || null, whatsapp: c.whatsapp || null };
+    },
+    platform_set_contact({ p_phone, p_email, p_whatsapp }) {
+      const w = admin();
+      const v = (x) => (x == null || String(x).trim() === '' ? null : String(x).trim());
+      const c = { phone: v(p_phone), email: v(p_email), whatsapp: v(p_whatsapp) };
+      if (c.phone && !/^\+9665\d{8}$/.test(c.phone)) fail('invalid_input');
+      if (c.email && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(c.email)) fail('invalid_input');
+      if (c.whatsapp && !/^https:\/\/wa\.me\/\d{8,15}$/.test(c.whatsapp)) fail('invalid_input');
+      w.contact = c;
+      return { ...c };
     },
 
     // ---- company side

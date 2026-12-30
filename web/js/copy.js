@@ -315,7 +315,7 @@ export const t = {
     rightsTitle: 'حقوقك',
     rights: [
       'تقدر ترجع لهالصفحة من الإعدادات في أي وقت.',
-      'تقدر تطلب نسخة من بياناتك أو تطلب حذف حسابك من الإعدادات.',
+      'تقدر تطلب نسخة من بياناتك أو تطلب حذف حسابك من الإعدادات.', // restored by code team: P-05 is built (ux.md §16 #1)
     ],
     checkbox: 'قرأت وأوافق',
     accept: 'موافق، كمّل',
@@ -332,7 +332,7 @@ export const t = {
     medicalWho: 'الملاحظة يشوفها طاقم رحلة {name} وصاحب الشركة فقط، وكل مرة أحد يفتحها تنسجل.',
     medicalAllow: 'أسمح بحفظ ملاحظة صحية',
     medicalSkip: 'ما يحتاج',
-    medicalHowToSend: 'أرسل الملاحظة للشركة من الرسائل، وهي تضيفها.',
+    medicalHowToSend: 'اكتب الملاحظة من صفحة الطالب، ولا ترسلها في الرسائل.',
     medicalWithdraw: 'إلغاء السماح بالملاحظة الصحية',
     medicalWithdrawBody: 'إذا ألغيت، الشركة تحذف الملاحظة الصحية لـ{name}.',
   },
@@ -736,7 +736,7 @@ export const t = {
       blockedList: 'مسجّل إنهم في الباص:',
       blockedAction: 'تسجيل النزول',
       blockedHandover: 'تسليم',
-      blockedOwner: 'وصل تنبيه لصاحب الشركة.',
+      blockedOwner: 'وصل تنبيه لصاحب الشركة. سلّم الطالب لأحد من القائمة، أو انتظر الشركة تحدد وين يتسلم.',
       blockedOwnerOffline: 'بنرسل التنبيه لصاحب الشركة أول ما يرجع النت.',
       callCompany: 'اتصال بالشركة',
       unresolvedStops: 'فيه طلاب ما تحددت حالتهم. ارجع للمحطات وحددها.',
@@ -1048,7 +1048,7 @@ export const t = {
       suspended: 'موقوفة',
       suspend: 'إيقاف',
       activate: 'تفعيل',
-      suspendConfirm: 'توقف {company}؟ ما يقدر أحد منها يدخل لين تفعّلها.',
+      suspendConfirm: 'توقف {company}؟ الرحلات والتتبع والتنبيهات تكمّل عادي، لكن ما تقدر الشركة تضيف طلاب أو باصات أو رحلات أو فواتير لين تفعّلها.',
       empty: 'ما فيه شركات.',
     },
     plans: {
@@ -1091,6 +1091,7 @@ export const t = {
       title: 'نزول {name} في المدرسة',
       body: 'تم تسجيل النزول الساعة {time}.',
     },
+    // In-app list only: the body names the receiver. Push uses added.push.handedOverBody (no receiver name).
     handedOver: {
       title: 'تم تسليم {name}',
       body: 'المستلم: {receiver} ({relation}) الساعة {time}.',
@@ -1137,7 +1138,7 @@ export const t = {
     },
     newMessage: {
       title: 'رسالة من {company}',
-      body: '{text}',
+      body: 'افتح المحادثة عشان تقرأ الرسالة.', // never the message text (privacy; push uses added.push.messageBody)
     },
     childAdded: {
       title: 'تمت إضافة {name}',
@@ -1200,7 +1201,7 @@ export const t = {
     phoneInvalid: 'رقم الجوال غير صحيح.',
     required: 'هذا الحقل مطلوب.',
     tooLong: 'النص طويل.',
-    companySuspended: 'حساب الشركة موقوف حاليًا. تواصل مع الشركة.',
+    companySuspended: 'حساب الشركة موقوف حاليًا، فما تقدر تضيف جديد. الرحلات والتتبع والتنبيهات شغّالة.',
     tripNotRunning: 'الرحلة مو شغالة.',
     syncRejected: 'بعض التسجيلات ما انقبلت. تواصل مع الشركة.',
   },
@@ -1272,7 +1273,7 @@ export const t = {
       consentRequired: 'لازم توافق على استخدام البيانات قبل تكمّل.',
       profileRequired: 'اكتب اسمك قبل تكمّل.',
       // added by code team (stage 3a)
-      tooEarly: 'باقي وقت على بداية الرحلة.',
+      tooEarly: 'باقي وقت على بداية الرحلة. جرّب قرب موعدها.',
       alreadyRecorded: 'هذا التسجيل موجود من قبل.',
       notOnBoard: 'الطالب مو مسجّل إنه في الباص.',
       invalidState: 'حالة الطالب تغيّرت. حدّث القائمة.',
@@ -1284,7 +1285,7 @@ export const t = {
       plateTaken: 'فيه باص بنفس رقم اللوحة.',
       invalidCrew: 'اختر سائق أو مرافق نشط من طاقم الشركة.',
       tripNotPlanned: 'تقدر تعدّل أو تلغي الرحلات المجدولة اللي ما بدأت بس.',
-      inviteKeyMissing: 'إعداد رموز الربط ناقص. تواصل مع الدعم.',
+      inviteKeyMissing: 'إعداد رموز الربط ناقص في النظام. بلّغ مالك المنصة.',
       tripCanceled: 'الشركة ألغت هالرحلة.',
       // added by code team (stage 4)
       tripNotBlocked: 'هالرحلة ما هي واقفة. الحل يكون بعد ما يحاول السائق ينهيها.',
@@ -1305,7 +1306,7 @@ export const t = {
     crew: {
       syncWaiting: '{n} بانتظار الإرسال',
       handedTo: 'المستلم: {receiver}',
-      keptOnBus: 'باقي في الباص',
+      keptOnBus: 'في الباص · ما فيه مستلم',
       noStop: 'بدون محطة',
       emptyFilter: 'ما فيه طلاب هنا.',
       scanUnsupported: 'الجوال ما يدعم مسح الرمز هنا. اكتب رقم البطاقة.',
@@ -1342,7 +1343,7 @@ export const t = {
       role: 'الدور',
       roleStaff: 'موظف الشركة',
       tabsLabel: 'أقسام اللوحة',
-      pendingBadge: '{n} طلبات إضافة',
+      pendingBadge: 'طلبات إضافة: {n}',
       open: 'فتح',
       openFor: 'فتح {name}',
       view: 'عرض',
@@ -1370,7 +1371,7 @@ export const t = {
       },
       tripStatus: {
         planned: 'مجدولة',
-        in_progress: 'جارية الحين',
+        in_progress: 'جارية',
         blocked: 'تحتاج تصرّف',
         completed: 'انتهت',
         canceled: 'ملغاة',
@@ -1420,7 +1421,7 @@ export const t = {
         week: 'هالأسبوع',
         count: { zero: 'ما فيه رحلات', one: 'رحلة وحدة', two: 'رحلتين', few: '{n} رحلات', many: '{n} رحلة' },
         createFor: 'إنشاء رحلات {day}',
-        created: 'انضافت {n} رحلة.',
+        created: 'رحلات جديدة: {n}.',
         createdNone: 'ما فيه رحلات جديدة. يمكن الرحلات موجودة أو اليوم إجازة.',
         assignTitle: '{trip} · {route}',
         cancel: 'إلغاء الرحلة',
@@ -1431,7 +1432,7 @@ export const t = {
         cancelConfirm: 'إلغاء الرحلة',
         canceled: 'انلغت الرحلة. وصل إشعار لـ{n} من أولياء الأمور.',
         canceledReason: 'سبب الإلغاء: {reason}',
-        openAlerts: 'على هالرحلة {n} تنبيه مفتوح.',
+        openAlerts: 'تنبيهات مفتوحة على هالرحلة: {n}.',
       },
       // students
       studentsCount: { zero: 'ما فيه طلاب', one: 'طالب واحد', two: 'طالبين', few: '{n} طلاب', many: '{n} طالب' },
@@ -1528,13 +1529,13 @@ export const t = {
       // crew
       membersCount: { zero: 'ما فيه أحد', one: 'شخص واحد', two: 'شخصين', few: '{n} أشخاص', many: '{n} شخص' },
       staffAdd: 'إضافة للطاقم',
-      staffPhoneHint: 'الدخول يكون بهالرقم. ما نرسل له رسالة، بلّغه أنت.',
+      staffPhoneHint: 'الدخول يكون بهالرقم. ما نرسل رسالة لهالرقم، بلّغ صاحبه بنفسك.',
       staffPending: 'انحفظت الإضافة. تتفعّل أول ما يسجّل دخوله بهالرقم.',
       staffOwnerOnly: 'إضافة الطاقم وإيقافهم من صاحب الشركة.',
       pendingInvites: 'بانتظار أول دخول',
       waitingSignIn: 'ما سجّل دخول',
       deactivateConfirm: 'إيقاف {name}؟',
-      deactivateText: 'ما يقدر يدخل على رحلات الشركة. الرحلات اللي عليه تحتاج سائق أو مرافق ثاني.',
+      deactivateText: 'الحساب ما يقدر يدخل على رحلات الشركة. الرحلات المسندة له تحتاج سائق أو مرافق ثاني.',
       // schools
       schoolsCount: { zero: 'ما فيه مدارس', one: 'مدرسة وحدة', two: 'مدرستين', few: '{n} مدارس', many: '{n} مدرسة' },
       location: 'الموقع',
@@ -1550,7 +1551,7 @@ export const t = {
       holidayPlaceholder: 'مثل: إجازة اليوم الوطني',
       holidayNote: 'إذا فيه رحلات مجدولة في هالأيام بتنلغي ويوصل إشعار لأولياء الأمور.',
       holidaySaved: 'انحفظت الإجازة.',
-      holidaySavedTrips: 'انحفظت الإجازة وانلغت {n} رحلة.',
+      holidaySavedTrips: 'انحفظت الإجازة. الرحلات اللي انلغت: {n}.',
       holidayDeleteText: 'الرحلات اللي انلغت ما ترجع تلقائيًا. أنشئها من «الرحلات».',
       // announcements
       annMeta: 'يوصل إشعار لأولياء الأمور',
@@ -1631,7 +1632,7 @@ export const t = {
       },
       // stage 4 (security round 2), added by code team: staff invites need the person's consent (N-1)
       // and expire (N-2); collected at the office = someone on the child's list (N-5)
-      staffInviteSent: 'انرسلت الدعوة. تظهر له في التطبيق أول ما يدخل برقمه، وتنتهي بعد 7 أيام.',
+      staffInviteSent: 'انرسلت الدعوة. تظهر في التطبيق أول ما يدخل صاحب الرقم، وتنتهي بعد 7 أيام.',
       invitesTitle: 'دعوات الطاقم',
       inviteOpenUntil: 'بانتظار الموافقة · لين {date}',
       inviteExpired: 'انتهت الدعوة',
@@ -1660,7 +1661,7 @@ export const t = {
     // stage 4, added by code team: parent payments (ux.md §4.16). Amounts are VAT-inclusive
     // (ux.md has no VAT split), so every amount screen says so.
     pay: {
-      vatIncluded: 'المبالغ شاملة ضريبة القيمة المضافة.',
+      vatIncluded: 'المبالغ نهائية وشاملة الضريبة إن وُجدت.',
       receipts: 'المدفوعات السابقة',
       statusRefunded: 'مسترجعة',
       discountLine: 'خصم · {reason}',
@@ -1718,7 +1719,7 @@ export const t = {
       totalCount: 'الفواتير',
       paidShare: '{n}٪ من الفواتير',
       needsRefund: { zero: '', one: 'دفعة زايدة تحتاج استرجاع', two: 'دفعتين زايدة تحتاج استرجاع', few: '{n} دفعات زايدة تحتاج استرجاع', many: '{n} دفعة زايدة تحتاج استرجاع' },
-      needsRefundNote: 'Tap أكد دفع لفاتورة كانت مدفوعة أو ملغاة. رجّع المبلغ لولي الأمر من لوحة Tap.',
+      needsRefundNote: 'وصل دفع لفاتورة كانت مدفوعة أو ملغاة أو تغيّر مبلغها. رجّع المبلغ لولي الأمر من لوحة Tap، وبعدها سجّل الاسترجاع هنا.',
       cols: { no: 'رقم', student: 'الطالب', fee: 'الرسوم', amount: 'المبلغ', due: 'آخر موعد', status: 'الحالة' },
       statusRefunded: 'مسترجعة',
       details: 'التفاصيل',
@@ -1742,7 +1743,7 @@ export const t = {
       ownerOnly: 'الخصم والإلغاء وتسجيل الاسترجاع لمالك الشركة.',
       attempts: 'محاولات الدفع',
       attemptsEmpty: 'ما فيه محاولات دفع.',
-      payStatus: { pending: 'قيد التأكيد', captured: 'تم الدفع', failed: 'ما تم', canceled: 'ما كمل' },
+      payStatus: { pending: 'قيد التأكيد', captured: 'تم الدفع', failed: 'ما تم الدفع', canceled: 'ما اكتمل' },
       payer: 'الدافع',
       reference: 'رقم العملية',
       csvName: 'busna-invoices',
@@ -1839,7 +1840,7 @@ export const t = {
       title: 'استرجاع دفعة',
       refundedOn: 'انسجّل الاسترجاع {date}',
       returnTitle: 'وصل الدفع، والفاتورة تغيّرت',
-      returnBody: 'تغيّر مبلغ الفاتورة أو انسددت قبل ما يتأكد دفعك. الشركة بترجع لك المبلغ، وتقدر تتواصل معها.',
+      returnBody: 'وصل دفعك، لكن الفاتورة تغيّرت أو انسددت قبل التأكيد. الشركة تشوف إن المبلغ يحتاج استرجاع، وتقدر تتواصل معها.',
     },
     // added by code team (stage 6) — platform owner panel (ux.md §3.6, §10). Extends t.platform.
     platform: {
@@ -1959,6 +1960,74 @@ export const t = {
       bannerCanceled: 'اشتراككم ملغي. الرحلات والتتبع شغّالة، لكن ما تقدرون تضيفون جديد. تواصلوا معنا.',
       payNow: 'سداد الفاتورة',
       staffNote: 'تواصل مع صاحب الشركة للتجديد.',
+    },
+    // added by code team (stage 7, ux.md §16 #3): the platform's support contact for company owners
+    platformContact: {
+      title: 'تواصل مع باصنا',
+      call: 'اتصال',
+      email: 'بريد إلكتروني',
+      whatsapp: 'واتساب',
+      settingsTitle: 'تواصل الدعم (يظهر لأصحاب الشركات)',
+      phoneLabel: 'جوال الدعم',
+      emailLabel: 'بريد الدعم',
+      whatsappLabel: 'رابط واتساب (https://wa.me/…)',
+      saved: 'تم حفظ بيانات التواصل.',
+    },
+    // added by code team (stage 7, P-05 + ux.md §16 #3): platform «الطلبات» tab
+    platformRequests: {
+      tab: 'الطلبات والدعم',
+      title: 'طلبات البيانات',
+      empty: 'ما فيه طلبات.',
+      export: 'نسخة من البيانات',
+      delete: 'حذف حساب',
+      open: 'مفتوح',
+      done: 'منتهي',
+      canceled: 'ملغي',
+      complete: 'إنهاء الطلب',
+      completeDeleteTitle: 'حذف حساب {phone}؟',
+      completeDeleteBody: 'نحذف بياناته الشخصية من كل الشركات (سجلات الدفع والرحلات تبقى بدون اسمه). بعدها احذف المستخدم من Supabase Auth.',
+      completeExportTitle: 'تم إرسال النسخة لـ {phone}؟',
+      note: 'ملاحظة (اختياري)',
+      completed: 'تم إنهاء الطلب.',
+      since: 'من {date}',
+    },
+    // added by code team (stage 7, ux.md §4.6): what the parent wrote in «طلب إضافة طالب»
+    ownerRequest: {
+      from: 'من {name} ({relation}) · {phone}',
+      note: 'ملاحظة: {note}',
+    },
+    // added by code team (stage 7, P-05): status of the parent's data requests (parent.settings.dataExport*/delete*)
+    dataRequests: {
+      exportPending: 'طلب النسخة قيد التجهيز',
+      exportDone: 'تم تجهيز نسختك {date}.',
+      exportCancel: 'إلغاء طلب النسخة',
+      exportCancelled: 'تم إلغاء طلب النسخة.',
+      deleteCancelled: 'تم إلغاء طلب الحذف.',
+    },
+    // added by code team (stage 7, ux.md §16 #2): correction after the undo window (crew.correction.*)
+    correction: {
+      action: 'تصحيح التسجيل',
+      toOnBoard: 'الطالب في الباص (ما نزل)',
+      toNotBoarded: 'الطالب ما ركب',
+      targetLabel: 'الصحيح',
+      onlineOnly: 'التصحيح يحتاج اتصال بالإنترنت.',
+      notifyTitle: 'تصحيح تسجيل {name}',
+      notifyBoarded: 'صحّح طاقم الباص التسجيل {time}: {name} في الباص.',
+      notifyNotBoarded: 'صحّح طاقم الباص التسجيل {time}: {name} ما ركب.',
+    },
+    // added by code team (security P6-1): second factor for the platform panel (Supabase TOTP MFA)
+    platformMfa: {
+      enrollTitle: 'فعّل التحقق بخطوتين',
+      enrollBody: 'لوحة المنصة تحتاج خطوة ثانية بعد رمز الجوال. امسح الرمز بتطبيق مصادقة (مثل Google Authenticator أو Microsoft Authenticator)، وبعدها اكتب الرمز اللي يطلع لك.',
+      qrLabel: 'رمز QR لإضافة باصنا في تطبيق المصادقة',
+      manualKey: 'أو اكتب هالمفتاح في التطبيق:',
+      challengeTitle: 'التحقق بخطوتين',
+      challengeBody: 'اكتب الرمز المكوّن من 6 أرقام من تطبيق المصادقة.',
+      codeLabel: 'رمز التطبيق',
+      enrollSubmit: 'تفعيل',
+      challengeSubmit: 'تحقق',
+      done: 'تم التحقق.',
+      notSetUp: 'التحقق بخطوتين غير مفعّل في هالمشروع. اطلب من المسؤول تفعيله في Supabase.',
     },
   },
 };

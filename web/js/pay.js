@@ -23,9 +23,9 @@ export const money = (halalas) => fill(t.common.amount, { amount: formatAmount(h
 const STATUS = {
   due: ['status--due', 'i-clock', () => P.statusDue],
   overdue: ['status--overdue', 'i-alert', () => P.statusOverdue],
-  pending: ['status--delayed', 'i-refresh', () => P.statusPending],
+  pending: ['status--pending', 'i-clock', () => P.statusPending],
   paid: ['status--paid', 'i-check', () => P.statusPaid],
-  refunded: ['status--cancelled', 'i-minus', () => X.statusRefunded],
+  refunded: ['status--refunded', 'i-check', () => X.statusRefunded],
   canceled: ['status--cancelled', 'i-x', () => P.statusCancelled],
 };
 export function invoiceStatus(status) {

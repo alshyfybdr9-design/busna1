@@ -274,6 +274,12 @@ export function qrSvg(text, { label = '' } = {}) {
   return svg;
 }
 
+/** QR for adding the account to an authenticator app (platform MFA): only an otpauth://totp/ URI. */
+export function totpQrSvg(uri, opts = {}) {
+  if (typeof uri !== 'string' || !uri.startsWith('otpauth://totp/')) throw new Error('not_totp_uri');
+  return qrSvg(uri, opts);
+}
+
 /** Draws the QR on a canvas context at (x, y) with the given size in px (no quiet zone). */
 export function drawQr(ctx, text, x, y, size) {
   const g = qrMatrix(text);

@@ -146,6 +146,12 @@ export function buildPayload(n: DueNotification): PushPayload {
         url = id(n.company_id) ? `#/parent/messages/${n.company_id}` : '#/parent/messages';
       }
       return { title, body, url, tag: `message:${id(d.conversation_id) || n.id}` };
+    case 'corrected': // crew corrected a record after the undo window: open the child (no status on the lock screen)
+      title = C.push.fallbackTitle; body = C.push.fallbackBody; url = child; break;
+    case 'child_added':
+      title = C.push.fallbackTitle; body = C.push.fallbackBody; url = '#/parent'; break;
+    case 'owner_invited': // the platform invited another owner of this company (security P6-1)
+      title = C.push.fallbackTitle; body = C.push.fallbackBody; url = '#/company/settings'; break;
     default:
       title = C.push.fallbackTitle; body = C.push.fallbackBody;
   }

@@ -173,10 +173,27 @@ function setCompanyTitle() {
 
 async function loadSub(force = false) {
   if (!S.sub || force || Date.now() - S.subAt > SUB_TTL) {
-    S.sub = await api('company_subscription', { p_company: S.company });
+    const [sub, contact] = await Promise.all([api('company_subscription', { p_company: S.company }),
+      api('platform_contact').catch(() => null)]);
+    S.sub = sub;
+    S.contact = contact;
     S.subAt = Date.now();
   }
   return S.sub;
+}
+
+/** «تواصل مع باصنا»: call / e-mail / WhatsApp links from the platform's settings (only safe schemes). */
+export function contactLinks(contact) {
+  const PC = t.added.platformContact;
+  if (!contact) return null;
+  const links = [
+    contact.phone && /^\+9665\d{8}$/.test(contact.phone) ? h('a', { class: 'btn btn--secondary btn--sm', href: `tel:${contact.phone}` }, icon('i-phone'), h('span', {}, PC.call)) : null,
+    contact.whatsapp && /^https:\/\/wa\.me\/\d{8,15}$/.test(contact.whatsapp)
+      ? h('a', { class: 'btn btn--secondary btn--sm', href: contact.whatsapp, target: '_blank', rel: 'noopener noreferrer' }, icon('i-chat'), h('span', {}, PC.whatsapp)) : null,
+    contact.email && /^[^@\s<>"]+@[^@\s<>"]+\.[a-z]{2,}$/.test(contact.email)
+      ? h('a', { class: 'btn btn--secondary btn--sm', href: `mailto:${contact.email}` }, icon('i-send'), h('span', {}, PC.email)) : null,
+  ].filter(Boolean);
+  return links.length ? h('div', { class: 'cluster', 'data-platform-contact': '' }, ...links) : null;
 }
 
 const daysUntil = (day) => Math.round((Date.parse(`${day}T12:00:00+03:00`) - Date.parse(`${riyadhToday()}T12:00:00+03:00`)) / 86_400_000);
@@ -198,8 +215,10 @@ function subBanner(sub, { withAction = true } = {}) {
   const b = subBannerOf(sub);
   if (!b) return null;
   const open = (sub.invoices || []).find((i) => ['due', 'overdue'].includes(i.status));
+  // suspended / canceled / ended: «تواصلوا مع باصنا» needs a way to do it (ux.md §16 #3)
+  const contact = isOwner() && ['suspended', 'canceled', 'expired', 'past_due'].includes(sub.state) ? contactLinks(S.contact) : null;
   const action = !withAction ? null
-    : isOwner() ? (open ? h('a', { class: 'btn btn--secondary btn--sm', href: '#/company/settings' }, SUB.payNow) : null)
+    : isOwner() ? (open ? h('a', { class: 'btn btn--secondary btn--sm', href: '#/company/settings' }, SUB.payNow) : contact)
       : h('p', { class: 'banner__text' }, SUB.staffNote);
   return h('div', { class: `banner banner--${b.tone}`, role: b.tone === 'info' ? 'note' : 'alert', 'data-sub': sub.state },
     icon(b.tone === 'info' ? 'i-info' : 'i-alert'),
@@ -257,6 +276,7 @@ function section(title, ...children) {
 /** Responsive table: cards below 768px (design §26). cols: [{ label, num }]; rows: [[cell…]]. */
 function table(caption, cols, rows) {
   return h('div', { class: 'table-wrap table-wrap--responsive' },
+    // visually hidden caption: the section title above already shows it (ux.md §16 #13, design 9b)
     h('table', { class: 'table table--responsive' },
       h('caption', { class: 'visually-hidden' }, caption),
       h('thead', {}, h('tr', {}, ...cols.map((c) => h('th', { scope: 'col', class: c.num ? 'num' : null },
@@ -348,7 +368,7 @@ function tripStatus(status) {
   const map = {
     planned: ['status--scheduled', 'i-calendar'],
     in_progress: ['status--running', null],
-    blocked: ['status--missed', 'i-alert'],
+    blocked: ['status--attention', 'i-alert'],
     completed: ['status--done', 'i-check'],
     canceled: ['status--cancelled', 'i-x'],
   };
@@ -647,13 +667,43 @@ async function tripSheet(tripId) {
       h('div', { class: 'banner__body' }, h('p', { class: 'banner__text' }, fill(A.trips.openAlerts, { n: tr.alerts.length })))) : null,
     tr.students.length ? listGroup({
       header: t.common.students,
-      rows: tr.students.map((s) => listRow({
-        title: s.full_name,
-        subtitle: [s.stop_name || t.added.crew.noStop, s.handed_to_name ? fill(t.added.crew.handedTo, { receiver: s.handed_to_name }) : null]
-          .filter(Boolean).join(' · '),
-        trailing: childStatus(s.status),
-      })),
+      rows: tr.students.map((s) => {
+        // the owner can correct a crew record while the trip runs (ux.md §16 #2, appended + audited)
+        const canFix = isOwner() && ['in_progress', 'blocked'].includes(tr.status) && ['boarded', 'dropped', 'no_show'].includes(s.status);
+        const fix = canFix ? button(t.added.correction.action, { kind: 'plain', onclick: () => correctionSheet(tr, s, () => { sh.close(); tripSheet(tripId); }) }) : null;
+        return listRow({
+          title: s.full_name,
+          subtitle: [s.stop_name || t.added.crew.noStop, s.handed_to_name ? fill(t.added.crew.handedTo, { receiver: s.handed_to_name }) : null]
+            .filter(Boolean).join(' · '),
+          trailing: fix ? h('span', { class: 'cluster' }, childStatus(s.status), fix) : childStatus(s.status),
+        });
+      }),
     }) : emptyState({ iconName: 'i-child', title: t.added.crew.emptyFilter })));
+}
+
+function correctionSheet(tr, s, done) {
+  const CR = t.crew.correction;
+  const AX = t.added.correction;
+  const to = s.status === 'boarded' ? 'not_boarded' : 'boarded';
+  const sh = sheetDialog(`${CR.title} · ${s.full_name}`);
+  let reason = null;
+  const submit = h('button', { class: 'btn btn--primary btn--block', type: 'button', disabled: true }, CR.submit);
+  sh.body.append(h('div', { class: 'stack stack--md' },
+    h('p', { class: 'text-callout text-secondary' }, CR.body),
+    h('p', { class: 'text-subhead text-secondary' }, AX.targetLabel),
+    h('p', { class: 'text-title-3 weight-semibold' }, to === 'boarded' ? AX.toOnBoard : AX.toNotBoarded),
+    h('p', { class: 'text-subhead text-secondary' }, CR.reasonLabel),
+    segmented('owner-corr-reason', CR.reasonLabel,
+      [['mistake', CR.reasonMistake], ['wrong_child', CR.reasonWrongChild], ['other', CR.reasonOther]].map(([value, label]) => ({ value, label })),
+      null, (v) => { reason = v; submit.disabled = false; }),
+    submit));
+  submit.addEventListener('click', () => act(submit, async () => {
+    await api('correct_trip_record', { p_trip: tr.id || tr.trip_id, p_student: s.student_id, p_to: to, p_reason: reason });
+    sh.close();
+    toast(CR.done);
+    done();
+  }));
+  sh.open();
 }
 
 // =================================================================== trips
@@ -811,6 +861,9 @@ async function viewStudents(main, id, live) {
   search.addEventListener('input', draw);
 
   const pending = list.filter((s) => s.status === 'pending');
+  // what the parent wrote (school, district, note, who asked); managers only, best effort
+  const asked = pending.length ? await api('owner_student_requests', { p_company: S.company }).catch(() => []) : [];
+  if (!live()) return;
   const print = button(A.printCards, { iconName: 'i-qr', onclick: () => {
     const rows = filtered().filter((s) => s.status === 'active' && s.board_code);
     if (!rows.length) { toast(A.noMatch, { danger: true }); return; }
@@ -820,7 +873,7 @@ async function viewStudents(main, id, live) {
   put(main, 
     pageHead(O.students.title, plural(list.filter((s) => s.status === 'active').length, A.studentsCount), [
       print, button(O.students.add, { kind: 'primary', iconName: 'i-plus', href: '#/company/students/new' })]),
-    pending.length ? requestsSection(pending) : null,
+    pending.length ? requestsSection(pending, new Map(asked.map((r) => [r.student_id, r]))) : null,
     h('div', { class: 'filters', role: 'search' },
       h('div', { class: 'search' }, icon('i-search'), search),
       h('div', { class: 'filters__group' }, schoolSel, routeSel, statusSel),
@@ -829,21 +882,34 @@ async function viewStudents(main, id, live) {
   draw();
 }
 
-function requestsSection(pending) {
+function requestsSection(pending, asked = new Map()) {
+  const R = t.added.ownerRequest;
   return listGroup({
     header: O.students.requests,
     rows: pending.map((s) => {
+      const r = asked.get(s.id);
       const ok = button(O.students.requestApprove, { kind: 'primary' });
       const no = button(O.students.requestReject, { kind: 'danger-plain' });
       ok.addEventListener('click', () => act(ok, async () => { await api('approve_student', { p_student: s.id }); toast(A.approved); refresh(); }));
       no.addEventListener('click', async () => {
         if (!await confirmDialog({ title: fill(A.rejectConfirm, { name: s.full_name }), confirm: O.students.requestReject, danger: true })) return;
-        await act(no, async () => { await api('set_student_status', { p_student: s.id, p_status: 'inactive' }); toast(A.rejected); refresh(); });
+        // a parent's request is withdrawn and the parent told; an owner-made pending student is just set inactive
+        await act(no, async () => {
+          if (r) await api('reject_student_request', { p_student: s.id, p_reason: null });
+          else await api('set_student_status', { p_student: s.id, p_status: 'inactive' });
+          toast(A.rejected);
+          refresh();
+        });
       });
-      return h('div', { class: 'list-row list-row--tall' },
+      const lines = r
+        ? [[r.school_name, r.district].filter(Boolean).join(' · '),
+          fill(R.from, { name: r.guardian_name || '—', relation: relationLabel(r.relation), phone: formatPhoneLocal(r.guardian_phone || '') }),
+          r.note ? fill(R.note, { note: r.note }) : null].filter(Boolean)
+        : [[s.school_name, s.grade].filter(Boolean).join(' · ') || '—'];
+      return h('div', { class: 'list-row list-row--tall', 'data-request': s.id },
         h('span', { class: `avatar avatar--${avatarTone(s.id)}`, 'aria-hidden': 'true' }, s.full_name.charAt(0)),
         h('span', { class: 'list-row__body' }, h('span', { class: 'list-row__title' }, s.full_name),
-          h('span', { class: 'list-row__subtitle' }, [s.school_name, s.grade].filter(Boolean).join(' · ') || '—')),
+          ...lines.map((l) => h('span', { class: 'list-row__subtitle' }, l))),
         h('span', { class: 'cluster' }, ok, no));
     }),
   });
@@ -1544,7 +1610,7 @@ async function viewPayments(main, _id, live) {
   const stat = (label, value, iconName, meta = null, tone = '') => h('div', { class: 'stat' },
     h('div', { class: 'stat__head' }, h('span', { class: 'stat__label' }, label),
       h('span', { class: `stat__icon${tone ? ` stat__icon--${tone}` : ''}` }, icon(iconName))),
-    h('span', { class: 'stat__value num' }, formatAmount(value), h('span', { class: 'stat__unit' }, t.common.currency)),
+    h('span', { class: 'stat__value num' }, money(value)),   // «8,900 ر.س», same formatter as the parent side (ux.md §16 #14)
     meta ? h('span', { class: 'stat__meta' }, meta) : null);
   const stats = h('div', { class: 'stats' },
     stat(AP.totalDue, T.due_halalas, 'i-clock', plural(T.due_count, AP.invoicesCount)),
@@ -1588,7 +1654,7 @@ async function viewPayments(main, _id, live) {
         i.discount_halalas ? h('span', { class: 'text-footnote text-secondary' }, `${AP.discount} ${formatAmount(i.discount_halalas)}`) : null),
       i.due_on ? formatShortDate(i.due_on) : '—',
       h('span', { class: 'stack stack--xs' }, invoiceStatus(i.status),
-        i.needs_refund ? h('span', { class: 'text-footnote text-danger' }, plural(1, AP.needsRefund)) : null),
+        i.needs_refund ? h('span', { class: 'status status--refund' }, icon('i-alert'), plural(1, AP.needsRefund)) : null),
       button(AP.details, { onclick: () => invoiceSheet(i.id) }),
     ])));
   };
@@ -1707,7 +1773,8 @@ async function invoiceSheet(id) {
       h('div', { class: 'row' }, h('span', { class: 'grow' }, `${(p.status === 'refund_due' ? t.added.payRefund.statusRefundDue : AP.payStatus[p.status]) || p.status} · ${money(p.amount_halalas)}`),
         h('span', { class: 'text-footnote text-secondary' }, `${formatShortDate(p.created_at)} ${formatTime(p.created_at)}`)),
       h('span', { class: 'text-footnote text-secondary' }, [p.payer_name, p.tap_reference || p.tap_charge_id].filter(Boolean).join(' · ')),
-      p.needs_refund ? h('span', { class: 'text-footnote text-danger' }, AP.needsRefundNote) : null,
+      p.needs_refund ? h('span', { class: 'stack stack--xs' }, h('span', { class: 'status status--refund' }, icon('i-alert'), plural(1, AP.needsRefund)),
+        h('span', { class: 'text-footnote text-secondary' }, AP.needsRefundNote)) : null,
       p.refunded_at ? h('span', { class: 'text-footnote text-secondary' }, fill(t.added.payRefund.refundedOn, { date: formatDate(p.refunded_at) })) : null,
       p.needs_refund && isOwner()
         ? button(t.added.payRefund.mark, { kind: 'plain', onclick: () => { sh.close(); paymentRefundSheet(inv, p); } }) : null)))
@@ -2220,7 +2287,9 @@ function subscriptionCard(sub) {
         h('span', {}, usage(sub.usage.students, sub.max_students, SUB.students)),
         h('span', {}, usage(sub.usage.buses, sub.max_buses, SUB.buses))))),
     invoices.length ? listGroup({ header: SUB.invoices, rows: invoices, footer: SUB.vatIncluded })
-      : h('p', { class: 'text-subhead text-secondary' }, SUB.noInvoices));
+      : h('p', { class: 'text-subhead text-secondary' }, SUB.noInvoices),
+    contactLinks(S.contact) ? h('div', { class: 'stack stack--sm' },
+      h('h4', { class: 'section-title' }, t.added.platformContact.title), contactLinks(S.contact)) : null);
 }
 
 export function platformInvoicePill(status) {

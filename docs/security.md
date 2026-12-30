@@ -236,7 +236,74 @@ Requires the local database `busna_schools` created by `scripts/db-reset.sh` (Co
 
 ## 7. Findings
 
-### Round 4 (stage 5 messages/push/retention, payment round-3 fixes): 2026-12-30
+### Round 6 (round-5 fixes, stage 7 UX §16): 2026-12-30
+Reviewed: `20261231000700_security_round5.sql` and `20261231000800_stage7_ux.sql`.
+Round 5 is fixed:
+- P6-1: platform admins cannot accept invites; owner invites go into the company's own log; MFA is required.
+- P6-2: the owner can no longer revoke owner invites.
+- P6-3: a company with no subscription row now gets a default subscription.
+- P6-4: column grants on `companies`.
+
+Changes to the tests:
+- `helpers.actAs` now sends `aal` the way Supabase Auth does: `aal1` by default; `aal2` for platform admins, who are listed in `MFA_USERS`; `{ aal: null }` sends a token without the claim. A new test in `18` proves that every platform function and every read of a platform table refuses `aal1`, a missing `aal` and odd values (`AAL2`, `aal3`).
+- The new stage-7 functions and tables are classified in the `17` matrix. `request_child` is the one function allowed by design to write into another company, so the matrix only checks it for leaks; its limits are tested in `19`.
+- New `19-stage7-ux` (9 tests).
+
+Fresh private reset (`BUSNA_DB=busna_security`): **223 tests: 219 pass, 4 fail**. The 4 failures are P7-1 (2 tests), P7-2 and P7-3.
+
+| # | Sev | Finding | File:line | Concrete fix |
+|---|---|---|---|---|
+| P7-1 | **Medium** | **Filing one child request turns any signed-in stranger into a guardian of the company.** `request_child` needs only a phone, a profile and a consent, and the company does not approve anything first. While the request is pending, the stranger reads the company's announcements to all parents (pickup times, places) and can message the company. After the company **rejects** the request, the guardian row and the conversation stay, so the stranger can keep messaging the company indefinitely (20 messages per 10 min). | `…0800:375-434, 457-481`; `app.guardian_sees_announcement`, `app.my_guardian_in` | Announcements need at least one **active** child of the guardian in that company. Messaging is allowed while a request is pending (about the request) or with an active child. When a request is rejected or canceled and no other child is linked, delete the guardian row (and close the conversation). Tests: `19` "P7-1 …" ×2. |
+| P7-2 | Low | `request_companies` has no rate limit. A script can list every active company, 2 letters at a time. Name and city only are returned, which is acceptable: it is a public directory. | `…0800:355-373` | `app.rate_limit('companies_q:'‖uid, 60, '10 minutes')`. Test: `19` "P7-2". |
+| P7-3 | Low | There is no per-company limit on child requests. The limit is 5 a day *per parent*, but many accounts can flood one company's approval list. Each account costs an SMS sign-up, so the cost is bounded. | `…0800:407-411` | Also `app.rate_limit('child_request_co:'‖company, 100, '1 hour')`, and show the requester's phone to the manager. Test: `19` (101 requesters). |
+| P7-4 | Info | When an account is deleted, the parent is anonymized, but the authorized receivers the parent added (third parties' names and phones) stay. The child's own record stays with the company, which is correct for safety records. | `…0800:240-257` | Also deactivate and blank `authorized_receivers` with `added_by = p_user`. Tell the parent the company keeps the child's transport records. |
+| P7-5 | Info (bug) | `platform_set_contact` with an empty field fails with a database error (`app_settings.value` is not-null). | `…0800:306-330` | Delete the setting when the value is null. |
+
+Checked and passing:
+- `correct_trip_record` works only for today's crew of that trip or the owner; it is audited.
+- `cancel_child_request`, `reject_student_request` and `owner_student_requests` work only on your own request or your own company, and they never delete an active child.
+- Privacy requests:
+  - you see only your own;
+  - the requests table is not readable by any client;
+  - deletion is refused for staff or crew accounts and while an invoice is unpaid;
+  - deletion anonymizes the parent and keeps the trip records.
+- The platform contact is readable by any signed-in user and settable only by the platform admin, and it rejects `javascript:` links and links other than wa.me.
+- The platform admin sees data requests, including the requester's phone. This is an R-62 exception, needed to handle P-05.
+
+### Round 5 (stage 6 platform panel, stage 7 isolation proof): 2026-12-30
+Reviewed: `20261231000500_security_round4.sql` (the round-4 fixes: verified, all round-4 tests pass) and `20261231000600_platform.sql` (plans, companies, subscriptions, platform invoices and payments, owner invites).
+Full suite on a fresh private copy (`BUSNA_DB=busna_security bash scripts/db-reset.sh --seed`, then `PGDATABASE=busna_security npm test`): **213 tests: 210 pass, 3 fail**. The 3 failures are P6-1 (2 tests) and P6-2.
+New tests:
+- `17-isolation-matrix`: 12 tests, generated from the catalog. It covers 41 tables and 114 functions × 10 roles × each victim. For every call it checks for leak markers, a victim-row checksum and an existence oracle. An unclassified function or argument fails it. The owner-facing summary is in `docs/isolation-report.md`.
+- `18-platform`: 7 tests.
+- `11-stage3` `calls()` adds company_subscription, create_platform_payment, my_platform_payment and platform_pay_status_check.
+- The `07` R-71 scanner now also covers `platform_payments`, and `paid_until` writes, which are allowed only from `platform_set_subscription`.
+Tip: the shared `busna_schools` database was dropped and recreated by other work while the suite ran, which gave false failures. Run on a private copy as above.
+
+#### 7.0 Verification
+| Check | Verdict | Evidence |
+|---|---|---|
+| Company ↔ company isolation, all roles, all tables and functions | Pass | `17` tables and functions for owner B, driver B, and all A roles against B. |
+| Family ↔ family isolation in one company (incl. a parent with no children) | Pass | `17` (victims A1/A2). |
+| No existence oracle with a foreign id | Pass | `17`: the same answer for a victim id and a random id. |
+| R-62 platform sees companies, owners' contact, counts only | Pass (P6-1) | `17` (personal victim), `18` R-62. |
+| Platform functions: platform admin only; platform money functions service_role only | Pass | `18`. |
+| Company billing: staff see the state; invoices and paying owner-only | Pass | `18`, `11`. |
+| R-71 for platform money (invoice paid, payment captured, paid_until) | Pass | `07` (manual paid_until by the platform admin is audited with a reason). |
+| Round-4 fixes P4-10, P5-1..P5-5, P5-10 | Fixed | `0500`; tests in `13`, `15` and `16` pass. |
+| Subscription "none" fails open (Code note) | **Accepted for now** (P6-3) | Every company has a row: tested, and `platform_create_company` always creates one. |
+| `owner_setup` lists owner invites to the owner (Code note) | Info, folded into P6-2 | Same company only; but the owner can revoke them (P6-2). |
+
+#### 7.1 New findings (ranked; older open items in R4.1 stay open: F-5, P5-6..P5-9, P4-11, P4-12, N-6, N-7)
+| # | Sev | Finding | File:line | Concrete fix |
+|---|---|---|---|---|
+| P6-1 | **Medium** | **The platform admin can become an owner of any company and read its children.** `platform_invite_owner` accepts any phone, including the admin's own. `accept_staff_invite` makes it an owner membership, and from then on everything in that company is readable. This defeats R-62. The company's owners are not told: the audit row goes to the platform log only (company_id null). The admin account is protected by SMS OTP only. | `…0600:482-501, 565-580`; `…0100_security_round2.sql:138-160` | (1) `accept_staff_invite` refuses when `app.is_platform_admin()`. (2) An owner invite for a company that already has an active owner also writes `app.audit(company, 'owner.invited_by_platform', …)` and notifies the existing owners. (3) `app.require_platform_admin()` requires `auth.jwt()->>'aal' = 'aal2'`: enable Supabase TOTP MFA for platform admins (§4). Tests: `18` "cannot turn into a company member", "shows in the company's own audit log". |
+| P6-2 | Low | A company owner can revoke an owner invite sent by the platform: `revoke_staff_invite` has no role filter. This can block a handover of the company. `owner_setup` also lists owner invites, hidden only in the UI. | `…0300_owner_dashboard.sql:1287-1299`; `…0100:184+` | `revoke_staff_invite` raises `not_found` for `role = 'owner'`. `owner_setup` filters `role <> 'owner'`. Test: `18` "owner invites belong to the platform". |
+| P6-3 | Low | Subscription state `none` (no row) is unlimited (fail-open). It is safe today, because every company has a row. A company inserted by hand or by a future path would bypass plan limits; this is billing, not data. | `…0600:164-175, 209-218` | Treat `none` like `expired` in `require_can_grow` (growth only; never safety). Keep the `18` test that every company has a row. |
+| P6-4 | Info | Parents and crew can read `companies.last_invoice_no` (the invoice volume), `suspended_reason`, `tap_live_mode` and `created_by` (the platform admin's user id). | `companies` grants | Use column grants: `id, name, phone, city, status, near_alert_minutes, absence_cutoff_minutes` for non-managers, or a `company_public` view. |
+| P6-5 | Info | The platform admin can set `paid_until` by hand. It is audited with a reason. A stolen admin session could also grant free time. | `…0600:629-670` | Covered by P6-1(3) MFA. Show the manual changes in the platform log (already listed). |
+
+### Round 4 (stage 5 messages/push/retention, payment round-3 fixes): 2026-12-30 (history; current status of new items in Round 5 above)
 Reviewed line by line: `supabase/migrations/20261231000300_messages_push_retention.sql`, `20261231000400_payments_round3.sql`, `supabase/functions/_shared/{webpush,push,handlers,tap,env}.ts`, `push-send`, `pay-reconcile`, `web/js/chat.js`, `web/js/push.js` and the push handlers in `web/sw.js`.
 Test run after a fresh `npm run db:reset` at commit b06041b: `cd tests/security && npm test` gives **194 tests: 189 pass, 5 fail**. The 5 failures are P4-10 (the agreed rule, waiting for Code), P5-1, P5-2, P5-3 and P5-5 below.
 New in this round:
@@ -254,7 +321,7 @@ P5-3 fail-closed showed that the payment fixtures sent no `live_mode`. They now 
 
 After a fresh `npm run db:reset`: **194 tests, 194 pass, 0 fail**. Still open: P5-6..P5-9 (Info) and F-5 (Low), plus the older Info items.
 
-#### 7.0 Verification
+#### R4.0 Verification
 
 | ID / check | Verdict | Evidence |
 |---|---|---|
@@ -279,7 +346,7 @@ After a fresh `npm run db:reset`: **194 tests, 194 pass, 0 fail**. Still open: P
 | notificationclick | Pass | `safeHash` accepts only `#/[\w/-]{0,200}`, so other origins, `//`, `..` and `javascript:` all fall back to `#/home`. The target is `index.html` on our own scope, and windows of other origins are skipped. |
 | Cron auth | Pass | `push-send` and `pay-reconcile` compare `Bearer CRON_SECRET` in constant time. Missing, wrong, prefix or suffix secrets, or an unset secret, give 401 and claim nothing. `app.call_edge` reads `project_url` / `cron_secret` from Vault at run time; there is no secret in SQL, it targets only its two functions, and it is not client-callable. |
 
-#### 7.1 Open findings (all rounds, ranked)
+#### R4.1 Open findings as of round 4
 
 **Decision P4-10 (the rule for Code):** after a discount the invoice must still be at least **100 halalas (1.00 SAR)**, otherwise `discount_too_big`. A full waiver is not a 0-amount invoice: the owner uses `cancel_invoice` with a reason, which is audited. That keeps `amount_halalas > 0`, the payments trigger and the totals unchanged. I could not confirm Tap's SAR minimum charge offline (S-5). If the sandbox shows a higher minimum, raise this constant to it. Test: `13` "P4-10 rule…".
 
@@ -305,12 +372,12 @@ After a fresh `npm run db:reset`: **194 tests, 194 pass, 0 fail**. Still open: P
 
 Closed in this round: P4-1, P4-2, P4-3, P4-4, P4-5, P4-7, P4-8, P4-9, F-2, F-11 (gaps P5-1/P5-4), F-13 push part. P4-6 is replaced by P5-3.
 
-#### 7.2 Needs a Tap sandbox check
+#### R4.2 Needs a Tap sandbox check
 S-1..S-4 as in Round 3, plus:
 - **S-5** Tap's minimum charge for SAR (the P4-10 constant).
 - **S-6** `GET /v2/charges/{id}` really returns `live_mode` (P5-3).
 
-#### 7.3 What the tests prove (round 4 additions)
+#### R4.3 What the tests prove (round 4 additions)
 - Messages stay between a guardian and that guardian's company: crew, other families and other companies get `not_found` and 0 rows. The text is plain (tags and bidi overrides stripped, length bounded) and rate limited. Close/reopen is owner-only and audited.
 - Health information has a write-only, consented, encrypted, audited path that the parent cannot read back.
 - Push: subscriptions are private per user, only due notifications go out, the payload is minimal and encrypted, clicks open only in-app routes, and the cron endpoints need the secret.
@@ -468,6 +535,12 @@ Closed: F-3, F-4, F-6, F-7, F-8, F-9, F-10, F-12 (see 7.0).
 
 ## 8. Requests to other teams
 
+- **Code (round 6)**: P7-1 before the pilot; P7-2, P7-3, P7-4, P7-5 when convenient. Keep the `aal` check strict: a missing claim is refused.
+- **Code (round 5)**:
+  - Before the pilot: P6-1 (platform admin cannot accept invites; owner invites logged to the company and notified; `aal2` for platform functions) and P6-2.
+  - When convenient: P6-3, P6-4.
+  - Every new function must be added to `AUDIENCE` in `tests/security/17-isolation-matrix.test.mjs`. The matrix fails until it is.
+- **Owner (round 5)**: enable Supabase Auth MFA (TOTP) and require it for every platform admin account.
 - **Code**:
   - Before real children's data: P5-1 (purge archived children's medical notes).
   - Before the first real payment: the P4-10 rule (≥ 1.00 SAR after a discount; waiver = cancel) and P5-3 (live-mode fail-closed).

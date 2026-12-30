@@ -40,7 +40,10 @@ insert into public.company_subscriptions(id, company_id, plan_id, starts_on, bil
    app.today_riyadh() - 3, 'month', app.today_riyadh() + 11, null);
 
 -- the platform's Tap account runs in TEST mode locally (Vault tap_secret_platform below is a local fake)
-insert into public.app_settings(key, value) values ('platform_tap_live_mode', 'false');
+insert into public.app_settings(key, value) values ('platform_tap_live_mode', 'false'),
+  -- platform support contact shown to company owners (made-up values)
+  ('platform_support_phone', '"+966500000009"'), ('platform_support_email', '"support@busna.example"'),
+  ('platform_support_whatsapp', '"https://wa.me/966500000009"');
 
 insert into public.memberships(company_id, user_id, role, full_name, phone) values
   ('a0000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000001', 'owner',     'فهد التجريبي',   '+966500000101'),

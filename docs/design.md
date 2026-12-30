@@ -344,21 +344,28 @@ In a two-button row, put the primary on the **start side (right)**, by placing i
 
 **Status mapping (no green, always icon + text):**
 
-| Group | Class | Look | Icon | Label (UX owns the final copy) |
+| Group | Class | Look | Icon | Label (final, docs/ux.md §16.3) |
 |---|---|---|---|---|
 | Child | `status--waiting` | neutral grey | `i-clock` | بانتظار الباص |
 | Child | `status--onboard` | **solid blue** (most important live state) | `i-bus` | في الباص |
-| Child | `status--arrived` | soft blue | `i-check` | وصل / وصلت (to school or handed over at home) |
-| Child | `status--absent` | outline grey | `i-minus` | غائب (parent reported) |
-| Child | `status--missed` | soft red | `i-alert` | ما ركب (bus passed, child not boarded, no absence report) |
-| Trip | `status--scheduled` | neutral | `i-calendar` | مجدولة |
+| Child | `status--arrived` | soft blue | `i-check` | تم النزول (owner) / نزول في المدرسة or تم التسليم لـ… (parent) |
+| Child | `status--missed` | soft red | `i-alert` | ما تم تسجيل الركوب («ما ركب» is only the crew's button) |
+| Child | `status--absent` | outline grey | `i-minus` | غياب |
+| Trip | `status--scheduled` | neutral | `i-calendar` | مجدولة (owner) / ما بدأت (crew) |
 | Trip | `status--running` | solid blue + pulsing dot | `.status__dot` | جارية |
+| Trip | `status--attention` | soft red | `i-alert` | تحتاج تصرّف |
 | Trip | `status--done` | soft blue | `i-check` | انتهت |
-| Trip | `status--delayed` | amber | `i-clock` | متأخرة |
 | Trip | `status--cancelled` | outline grey | `i-x` | ملغاة |
-| Payment | `status--paid` | soft blue | `i-check` | مدفوع (only after the server confirms) |
-| Payment | `status--due` | amber | `i-clock` | مستحق |
-| Payment | `status--overdue` | soft red | `i-alert` | متأخر |
+| Trip | `status--delayed` (chip) | amber | `i-clock` | متأخرة |
+| Payment | `status--due` | amber | `i-clock` | مستحقة |
+| Payment | `status--overdue` | soft red | `i-alert` | متأخرة |
+| Payment | `status--pending` | neutral grey | `i-clock` | قيد التأكيد |
+| Payment | `status--paid` | soft blue | `i-check` | مدفوعة (only after the server confirms) |
+| Payment | `status--cancelled` | outline grey | `i-x` | ملغاة |
+| Payment | `status--refunded` | outline grey | `i-check` | مسترجعة |
+| Payment | `status--refund` | amber | `i-alert` | تحتاج استرجاع (owner) |
+
+No gendered forms (وصل/وصلت، غائب) are used in labels.
 
 **Colour meaning:**
 - Red is only for safety problems and money that is overdue.
@@ -903,6 +910,59 @@ To regenerate the PNGs after the official logo arrives, render `app-icon.svg` wi
 
 ---
 
+## Stage 7 QA (visual test of the real app, demo mode)
+
+**How it was tested.** A Playwright crawler signed in as each demo role (parent, driver, attendant, owner, staff, platform) and followed every `#/` link it found: about 130 screens per pass. It ran at 360×740, 390×844 and 1280×800, in light and dark. On every screen it checked:
+- WCAG AA contrast of all text (translucent backgrounds blended),
+- horizontal overflow and clipped text,
+- gradients and green colours,
+- missing sprite icons,
+- tap targets (hit-tested, so `::before` extensions count).
+
+Extra passes:
+- very long Arabic names (child, parent, company, school, driver rewritten to about 60 characters),
+- root font size 130%,
+- keyboard Tab through key screens (focus ring present),
+- print-to-PDF of the owner's student cards.
+
+**Result after fixes**
+- Contrast: 0 failures (light and dark, all roles, all viewports).
+- Tap targets: all at least 44px except one: platform › invoices at 360px, the company link in the stacked card row is 36px (neighbouring cells overlap its extension). Acceptable; it is a desktop screen.
+- Gradients 0, green 0, missing icons 0, JS page errors 0.
+- Focus: every Tab stop shows a ring. Top tabs now draw the ring inside, because the scroller clipped it.
+- Print: 40 cards print on 4 A4 pages, 10 per page (2 × 5) at the real 85.6 × 54 mm size, white in dark mode too, with nothing else on the page.
+- RTL: back chevrons point right and row and forward chevrons point left. Select arrows sit at the inline end, and calendar prev/next use the mirrored icons.
+
+**Fixed in CSS (`components.css` section 28 and small edits)**
+| Problem | Where | Fix |
+|---|---|---|
+| Page scrolled sideways at 360px (367px wide) | Owner › student detail (student card in a narrow column) | `.split/.grid/.form-grid > * { min-inline-size: 0 }`. `.student-cards` is a size container: the card preview scales to 90% or 80% in narrow columns, and print stays at the real size (2 columns). |
+| Chips 42px tall hit area | Absence (child picker), owner trip and invoice filters | Chip 38px plus a `::before` of ±4px, so 46px. |
+| Table links 27–32px tall | Owner tables, platform tables | `.table td a`, `.table .link`: inline-block plus a `::after` hit area that grows into the cell padding (no layout change). `.link` also gets colour and weight. |
+| Table action buttons 40px | Owner/staff/platform tables (فتح، تعديل، إيقاف…) | `.table__actions .btn` min 44px. |
+| Map sheet grabber (a button) 22px tall | Parent › track | `button.sheet__grabber` 44px tall, same visual bar. |
+| Compact sync pill 41px wide | Driver trip top bar | Wider gap in `.topbar__trail`, so the 44px hit areas no longer overlap. |
+| 13 owner tabs did not fit at 1280px (last tab cut) | Owner/staff dashboard bar | From 1024px: tighter tabs. Below 1440px the brand shows the mark only, so all tabs fit. |
+| Guardian name squeezed letter by letter by the phone button | Owner › student › أولياء الأمور (360px) | `.list-row` wraps: a wide trailing button drops under the text. |
+| 4-option segmented labels overlapped | Attendant roster filter (في الباص / ما ركبوا / نزلوا / غياب) | Smaller padding and footnote size when there are 4 or more options, plus ellipsis. |
+| Tab bar labels ran into each other at 130% text | Parent tab bar | Labels ellipsize inside their item (`min-inline-size: 0`). |
+| Statuses missing for final labels | — | Added `status--attention`, `--pending`, `--refunded`, `--refund`; table in section 4 updated to ux.md §16.3. |
+
+**Long names and 130% text** (360px, light and dark, 5 roles): after the fixes, no page overflow and no clipped headings. Long names wrap in cards, list rows and the top bar title, which ellipsizes in one line by design. The remaining long-text notes are listed below for Code.
+
+**Empty, loading and error states seen in the app:**
+- empty lists (notifications, absences, receivers),
+- the map-failed note on track and crew screens («ما قدرنا نحمّل الخريطة»),
+- the location-failed banner,
+- the OTP error field,
+- the overdue-subscription banner.
+
+All of them use the documented components and pass contrast.
+
+**Consent title «قبل نبدأ» shown twice (UX #19).** The cause is markup, not CSS. `viewConsent()` renders `compactTopbar(C.title)`, whose title is already an `<h1>`, and then adds a second `<h1 class="visually-hidden">` with the same text. On screen it appears once, but screen readers read two h1s. Request 9a below.
+
+Screenshots (before and after): `/tmp/claude-0/s/943870034963/scratchpad/design/s7-*.png`.
+
 ## Requests to other teams
 
 **Code team**
@@ -935,8 +995,16 @@ To regenerate the PNGs after the official logo arrives, render `app-icon.svg` wi
    - Parent iPhone install: use `.install-card` + `ol.install-steps` without typed numbers.
    - Optional: `.chat__notice` for closed/reopened events, `.composer--closed`.
 
+9. Stage 7 (QA):
+   - a. Consent: remove the extra `h('h1', { class: 'visually-hidden' }, C.title)` in `viewConsent()` (parent.js); the compact top bar already has the h1.
+   - b. Owner overview «رحلات شغالة الحين»: give the table caption `class="visually-hidden"` (UX #13).
+   - c. Owner payments: use `money()` so there is a space before «ر.س» (UX #14).
+   - d. Use the new status classes where the labels apply: `status--attention` (تحتاج تصرّف), `status--pending` (قيد التأكيد), `status--refunded` (مسترجعة), `status--refund` (تحتاج استرجاع).
+   - e. Tables: keep the main link as a direct child of the cell (`td > a`), as it is now, so the bigger hit area works. Don't wrap it in `<p>`.
+   - f. Map sheet grabber on non-interactive sheets (`ui.js`, `span.sheet__grabber`): no change needed. Only the parent track `<button>` gets the 44px hit area.
+
 **UX team**
-- Please confirm the status labels in the mapping table (بانتظار الباص، في الباص، وصل، غائب، ما ركب، مجدولة، جارية، انتهت، متأخرة، ملغاة، مدفوع، مستحق، متأخر) in `copy.js`.
+- (Answered in ux.md §16.3, table updated in stage 7.) Please confirm the status labels in the mapping table (بانتظار الباص، في الباص، وصل، غائب، ما ركب، مجدولة، جارية، انتهت، متأخرة، ملغاة، مدفوع، مستحق، متأخر) in `copy.js`.
 - Gendered forms (وصل/وصلت، ركب/ركبت) need to come from copy.
 
 **Security team**

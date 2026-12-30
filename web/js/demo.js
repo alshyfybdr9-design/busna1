@@ -596,6 +596,61 @@ export function createDemoBackend(ApiError) {
       ev.undone = true;
       return { ok: true, student_id: st.student_id, status: st.status, cancelled_notifications: 1 };
     },
+    // P-05 data requests and §4.6 child requests (parent side, in-browser only)
+    my_data_requests() { return (W().dataRequests ||= []).map((r) => ({ ...r })); },
+    request_data_export() {
+      const w = W(); w.dataRequests ||= [];
+      const open = w.dataRequests.find((r) => r.kind === 'export' && r.status === 'open');
+      if (open) return { ...open };
+      const r = { id: uid(), kind: 'export', status: 'open', created_at: iso(0), closed_at: null, companies: [COMPANY.name] };
+      w.dataRequests.unshift(r);
+      return { ...r };
+    },
+    request_account_deletion() {
+      const w = W(); w.dataRequests ||= [];
+      if (PEOPLE[read().phone]) fail('not_allowed');
+      const r = { id: uid(), kind: 'delete', status: 'open', created_at: iso(0), closed_at: null, companies: [COMPANY.name] };
+      w.dataRequests.unshift(r);
+      return { ...r };
+    },
+    cancel_data_request({ p_kind }) {
+      const r = (W().dataRequests || []).find((x) => x.kind === p_kind && x.status === 'open') || fail('not_found');
+      r.status = 'canceled'; r.closed_at = iso(0);
+      return null;
+    },
+    request_companies({ p_q }) {
+      const q = String(p_q || '').trim();
+      if (q.length < 2) return [];
+      return [{ id: COMPANY.id, name: COMPANY.name, city: 'الرياض' }].filter((c) => c.name.includes(q) || c.city.includes(q));
+    },
+    request_child({ p_company, p_full_name, p_school_name, p_relation }) {
+      const w = W(); w.childRequests ||= [];
+      if (p_company !== COMPANY.id) fail('not_found');
+      if (String(p_full_name || '').trim().length < 2 || String(p_school_name || '').trim().length < 2
+        || !['father', 'mother', 'guardian', 'other'].includes(p_relation)) fail('invalid_input');
+      const r = { student_id: uid(), full_name: String(p_full_name).trim(), company_id: COMPANY.id, company_name: COMPANY.name, created_at: iso(0) };
+      w.childRequests.push(r);
+      return { ok: true, student_id: r.student_id, status: 'pending' };
+    },
+    my_child_requests() { return (W().childRequests || []).map((r) => ({ ...r })); },
+    cancel_child_request({ p_student }) {
+      const w = W();
+      if (!(w.childRequests || []).some((r) => r.student_id === p_student)) fail('not_found');
+      w.childRequests = w.childRequests.filter((r) => r.student_id !== p_student);
+      return null;
+    },
+    correct_trip_record({ p_trip, p_student, p_to, p_reason }) {
+      const tr = crewTrip(p_trip);
+      const st = tr.students.find((x) => x.student_id === p_student);
+      if (!st) fail('not_found');
+      if (!['boarded', 'not_boarded'].includes(p_to) || !['wrong_child', 'mistake', 'other'].includes(p_reason)) fail('invalid_input');
+      if (!['in_progress', 'blocked'].includes(tr.status)) fail('trip_not_running');
+      if ((p_to === 'boarded' && !['dropped', 'no_show'].includes(st.status)) || (p_to === 'not_boarded' && st.status !== 'boarded')) fail('invalid_state');
+      const from = st.status;
+      if (p_to === 'boarded') Object.assign(st, { status: 'boarded', dropped_at: null, handed_to_name: null, handed_to_relation: null, handed_at: null });
+      else Object.assign(st, { status: 'no_show', boarded_at: null });
+      return { ok: true, student_id: p_student, status: st.status, from };
+    },
     push_position({ p_trip }) {
       const tr = crewTrip(p_trip);
       if (tr.driver !== read().phone) fail('driver_only');
@@ -687,6 +742,12 @@ export function createDemoBackend(ApiError) {
 
   return {
     mode: 'demo',
+    // the demo platform panel needs no second factor (no real account behind it)
+    mfa: {
+      async status() { return { current: 'aal2', next: 'aal2', factors: [] }; },
+      async enroll() { throw new ApiError('mfa_not_enabled'); },
+      async verify() { throw new ApiError('mfa_not_enabled'); },
+    },
 
     async sendOtp(phoneE164) {
       await wait();

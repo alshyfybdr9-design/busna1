@@ -746,3 +746,80 @@ To **the lead / owner**
 1. Confirm the emergency number (911) and whether parents should be told automatically after an emergency (UX: no, company decides).
 2. Provide the privacy policy and terms pages linked from sign-in and consent.
 3. Default proposals to confirm: absence cutoff 30 min, receivers limit 8, invite code validity 7 days, bus-near ≈ previous stop / 1 km, trip-not-started alert after 15 min, delayed push after 10 min, driver start window 60 min.
+
+---
+
+## 16. Stage 7 review (2026-12-30)
+
+How it was done: demo mode (`?demo=1`), Playwright at 390×844, light theme, Riyadh time zone. I walked every role: parent (0500000105 and a new parent who linked with code 12345678 typed as Arabic digits ١٢٣٤٥٦٧٨), driver (0500000102), attendant (0500000104), owner (0500000101), staff (0500000111) and platform owner (0500000001). I also read the whole `t.added` block that the Code team added over 6 stages.
+
+### 16.1 What works as specified
+- Sign-in: Arabic digits are accepted in the phone and code fields, the OTP field auto-submits, and the resend countdown works.
+- First run: name → consent → empty home → link with code → confirm screen → «تمت إضافة…» → prompt to add receivers.
+- Parent home cards: headline + time + «حسب تسجيل طاقم الباص». No green anywhere.
+- Tracking: the map failed to load (tiles are blocked here) but the bottom sheet kept working. Outside the trip it shows «الموقع يظهر وقت الرحلة بس».
+- Absence (with cutoff), history, receivers (guardians always allowed, phone optional), notifications, payments, messages.
+- Payments: the slow-confirmation path ends on «الدفع قيد التأكيد… لا تدفع مرة ثانية». Nothing is marked paid from the redirect.
+- Driver: start sheet, next-stop card, the handover sheet (guardians + list only), «الشخص مو في القائمة» → «لا تسلّم» + owner alert, «ما فيه أحد يستلم» → the child stays on board.
+- End-trip block: the full-screen «باقي طالب في الباص» appears before the walk-through check and cannot be dismissed. The bus walk-through check comes before ending.
+- Emergency: 911 / company call, and the alert to the company needs a 2-second press.
+- Attendant: roster filters with counts, the medical note behind «يتسجل اسمك ووقت فتح هالملاحظة.»
+- Owner: alerts first, «حل الموقف» (return to school / office / handed over at the office), 13 top tabs. Staff see the alert but resolving is for the owner only.
+- Platform: suspend sheet with the correct text (`added.platform.suspendText`), and the privacy footnote on every tab.
+- No hard-coded Arabic outside `copy.js` (checked by script).
+
+### 16.2 Findings
+
+| # | Rank | Screen | Finding | Fix | Status |
+|---|---|---|---|---|---|
+| 1 | **Major** | Consent «حقوقك» | It promised «تطلب نسخة من بياناتك أو تطلب حذف حسابك من الإعدادات», but Settings has neither (P-05 not built). This is a promise the system can't keep. | Copy now says «لطلب نسخة من بياناتك أو حذف حسابك، تواصل مع الشركة من «الرسائل».» Code: build `request_data_export` / `request_account_deletion` and the §4.18 rows (keys `parent.settings.delete*`, `dataExport*` are ready), then restore the old wording. | Copy **fixed**; feature open (Code) |
+| 2 | **Major** | Attendant / driver roster | There is no correction after the 10 s undo window (§7 A2, R-33). A wrong «ركب» / «نزل» / handover stays wrong, and a wrong «نزل» could let a trip end with a child on board. | Code: long-press → «تصحيح» sheet with `crew.correction.*` (reason chips) → an appended correction event, logged and shown to the owner. | Open (Code) |
+| 3 | **Major** | Owner banners and errors | «تواصلوا مع باصنا / معنا» (`added.errors.planLimit`, `added.subscription.bannerSuspended`, `bannerCanceled`) but the app shows no platform contact anywhere, so the owner hits a dead end. | Code/owner: add a platform contact row (phone or email) to owner «الإعدادات» → «اشتراك باصنا», and link it from these banners. `inviteKeyMissing` now says «بلّغ مالك المنصة». | Partly fixed (copy) |
+| 4 | **Major** | Driver end-trip block | When a child was kept on board («ما فيه أحد يستلم»), the block screen did not say how it ends. The driver saw only «تسليم» and «اتصال بالشركة». | `crew.end.blockedOwner` now says «…سلّم الطالب لأحد من القائمة، أو انتظر الشركة تحدد وين يتسلم.» (matches the owner's «حل الموقف»). | **Fixed** |
+| 5 | Minor | Platform company (unused key) | `platform.companies.suspendConfirm` said nobody from the company could sign in. That is wrong: suspension only blocks adding students, buses, trips and invoices, never sign-in or safety. | Reworded to match `added.platform.suspendText`. `errors.companySuspended` was also reworded («…فما تقدر تضيف جديد. الرحلات والتتبع والتنبيهات شغّالة.»). | **Fixed** |
+| 6 | Minor | Notifications copy | `notifications.newMessage.body` was `{text}`, which would put the message text on a lock screen if reused. | Now «افتح المحادثة عشان تقرأ الرسالة.». A comment on `notifications.handedOver` says its body (receiver name) is in-app only; push uses `added.push.handedOverBody`. The push mirror test (`tests/db/14`) still passes. | **Fixed** |
+| 7 | Minor | Payments | The parent footnote «المبالغ شاملة ضريبة القيمة المضافة.» is a VAT claim the platform can't know is true for every company. | `added.pay.vatIncluded` → «المبالغ نهائية وشاملة الضريبة إن وُجدت.» Subscription/platform amounts (Busna is the seller) unchanged. | **Fixed** |
+| 8 | Minor | Payments, refund states | `added.payRefund.returnBody` promised «الشركة بترجع لك المبلغ», but the refund is manual in Tap. Owner wording was too terse («ما تم» / «ما كمل»). | Parent: «…الشركة تشوف إن المبلغ يحتاج استرجاع، وتقدر تتواصل معها.» Owner: `needsRefundNote` now explains the steps (refund in Tap, then record here); `payStatus.failed` → «ما تم الدفع», `canceled` → «ما اكتمل». | **Fixed** |
+| 9 | Minor | Owner counts | «انضافت 3 رحلة», «انلغت 3 رحلة», «على هالرحلة 3 تنبيه مفتوح», «2 طلبات إضافة»: a number put straight into a noun gives wrong Arabic plurals. | Reworded as label + number («رحلات جديدة: {n}.», «الرحلات اللي انلغت: {n}.», «تنبيهات مفتوحة على هالرحلة: {n}.», «طلبات إضافة: {n}»). | **Fixed** |
+| 10 | Minor | Status labels (Design request) | Trip status was «جارية» for crew but «جارية الحين» for the owner. | `added.owner.tripStatus.in_progress` → «جارية». Final labels in §16.3. | **Fixed** |
+| 11 | Minor | Gender wording | «باقي في الباص» (crew row) and staff texts used «له / يدخل» for people who may be women (attendants). | `added.crew.keptOnBus` → «في الباص · ما فيه مستلم»; `staffPhoneHint`, `staffInviteSent`, `deactivateText` now refer to «صاحب الرقم» / «الحساب». | **Fixed** |
+| 12 | Minor | Driver today → start | «ابدأ الرحلة» is enabled long before the trip. The server then refuses with «باقي وقت على بداية الرحلة.» (a wasted tap plus an error). | Code: disable the button and show `driver.today.notTimeYet` using the same window as the server. Copy `added.errors.tooEarly` now adds «جرّب قرب موعدها.» | Copy fixed; UI open (Code) |
+| 13 | Minor | Owner overview, «رحلات شغالة الحين» | The heading shows twice (section title + visible table caption). | Code: make the caption visually hidden (`.sr-only`). | Open (Code) |
+| 14 | Minor | Owner payments summary | «8,900ر.س», «0ر.س»: no space before the currency. | Code: use the same `money()` formatter as the parent side («350 ر.س»). | Open (Code) |
+| 15 | Minor | Owner students «طلبات الإضافة» | Pending students are listed as parent requests, but parents have no way to send a request (§4.6 not built; the link screen says «اطلب من الشركة رمز ربط»). The two screens tell different stories. | Either build §4.6 or rename the section to the real source. Until then, keep it out of «تحتاج متابعة». | Open (Code/lead) |
+| 16 | Minor | Parent home, unassigned child | A child «بانتظار الشركة تحدد الرحلة» still shows «تبليغ غياب», which leads to «ما فيه رحلات في هاليوم» (a dead end). | Code: hide the absence and history actions until the child is on a route. | Open (Code) |
+| 17 | Minor | Parent tracking sheet | The row «حالة سارة» repeats the headline, and there is no «رسالة للشركة» button (§4.11). | Code: show the child's own state (e.g. «في الباص · ركوب 1:05 م») and add `parent.track.messageCompany`. | Open (Code) |
+| 18 | Minor | After linking a child | The medical-note consent (§4.7) and notification prompt (§4.8) did not appear right after linking. The medical note is reachable from child details, and notifications from «حسابي». | Code: show them once after the «إضافة المستلمين / بعدين» sheet, for the first child only. | Open (Code) |
+| 19 | Info | Consent screen | The title «قبل نبدأ» is shown twice (compact top bar + large title). | Design/Code: drop one. | Open |
+| 20 | Info | Announcement push | Push shows the first 140 characters of an announcement on the lock screen. Company-written, no child data: acceptable. | None. | Accepted |
+
+No blockers found: every brief safety rule I could exercise in demo mode held (end blocked with a child on board, handover only to the list, tracking only while running, medical view logged with notice, payment never "paid" from the redirect).
+
+### 16.3 Spec updates from what was built
+- **Medical note (§4.7):** parents now write the note themselves, write-only (`added.medicalNote.*`): they can replace or delete it but never read it back. `consent.medicalHowToSend` was updated to match. The messages screen warns against putting health data in chat (`added.messages.healthWarning`).
+- **Parent relation at linking:** the confirm screen asks «صلتك بالطالب» (الأب / الأم / ولي الأمر / غير ذلك). Accepted.
+- **Location sharing per child:** parents can turn off live location per child in «حسابي» (`added.settings.location*`). Accepted, wording OK.
+- **Company resolves a stuck trip (F-3):** «حل الموقف» with three outcomes, which the parent sees as `added.resolved.*`. This replaces "the company decides where to hand over" in §8.
+- **Glossary additions:** «موظف الشركة» (company staff, owner-like dashboard without owner-only actions), «حل الموقف» (owner resolves a blocked trip), «استرجاع» (refund), «اشتراك باصنا» (company's plan).
+- **Final status labels** (answer to Design's request in `docs/design.md`):
+  - Child: «بانتظار الباص» · «في الباص» · «تم النزول» (owner) / «نزول في المدرسة» or «تم التسليم لـ…» (parent) · «ما تم تسجيل الركوب» · «غياب».
+    - Not «وصل/وصلت» or «غائب» (gendered).
+    - «ما ركب» stays only as the crew's action button.
+  - Trip: «مجدولة» (owner) / «ما بدأت» (crew) · «جارية» · «تحتاج تصرّف» · «انتهت» · «ملغاة» · «متأخرة» (chip).
+  - Payment: «مستحقة» · «متأخرة» · «قيد التأكيد» · «مدفوعة» · «ملغاة» · «مسترجعة», plus «تحتاج استرجاع» (owner, for a payment that arrived after the invoice changed).
+    - Feminine forms, because they agree with «فاتورة».
+
+### 16.4 Copy changes made in this stage
+22 values changed in `web/js/copy.js`. No key was added, removed or renamed, so every `t.*` path the code uses still works (checked by script against HEAD 387043d). Changed keys:
+- `consent.rights[1]`, `consent.medicalHowToSend`
+- `crew.end.blockedOwner`
+- `platform.companies.suspendConfirm`, `errors.companySuspended`
+- `notifications.newMessage.body`
+- `added.errors.tooEarly`, `added.errors.inviteKeyMissing`
+- `added.crew.keptOnBus`
+- `added.owner.pendingBadge`, `added.owner.tripStatus.in_progress`, `added.owner.trips.created`, `added.owner.trips.openAlerts`, `added.owner.holidaySavedTrips`, `added.owner.staffPhoneHint`, `added.owner.deactivateText`, `added.owner.staffInviteSent`
+- `added.pay.vatIncluded`
+- `added.ownerPay.needsRefundNote`, `added.ownerPay.payStatus.failed`, `added.ownerPay.payStatus.canceled`
+- `added.payRefund.returnBody`
+
+`tests/db/14-push-send` (push copy mirror) still passes.

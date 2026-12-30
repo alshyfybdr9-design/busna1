@@ -5,29 +5,31 @@
 // parent-payment data reaches this screen. Text comes from copy.js; data is inserted with textContent.
 import { t, fill, plural } from './copy.js';
 import { h, formatPhoneLocal, normalizeSaudiPhone, formatDate, formatShortDate, formatTime } from './util.js';
-import { icon, ltr, toast, render, errorCard, errorText, emptyState, listGroup, listRow, chips, confirmDialog, skeletonCard, sheetDialog } from './ui.js';
+import { icon, ltr, toast, render, errorCard, errorText, setFieldError, emptyState, listGroup, listRow, chips, confirmDialog, skeletonCard, sheetDialog } from './ui.js';
 import { ApiError } from './supabase.js';
 import { dash, subStatePill, platformInvoicePill } from './owner.js';
+import { totpQrSvg } from './qr.js';
 
 const PL = t.platform;
 const P = t.added.platform;
 const { pageHead, button, section, table, field, input, select, textarea, put, act, formSheet, clean, money, parseRiyals, riyals } = dash;
 
-const TABS = ['companies', 'plans', 'subscriptions', 'invoices', 'log'];
-const TAB_LABEL = { ...PL.tabs, log: P.tabLog };
+const TABS = ['companies', 'plans', 'subscriptions', 'invoices', 'requests', 'log'];
+const TAB_LABEL = { ...PL.tabs, requests: t.added.platformRequests.tab, log: P.tabLog };
 
 let ctx = null;
-const S = { token: 0, q: '', invFilter: 'open', plans: null };
+const S = { token: 0, q: '', invFilter: 'open', plans: null, mfaOk: false };
 
 export function initPlatform(c) { ctx = c; }
 export function leavePlatform() { S.token++; }
-export function resetPlatform() { leavePlatform(); Object.assign(S, { q: '', invFilter: 'open', plans: null }); }
+export function resetPlatform() { leavePlatform(); Object.assign(S, { q: '', invFilter: 'open', plans: null, mfaOk: false }); }
 
 async function api(name, args = {}) {
   try {
     return await ctx.backend.rpc(name, args);
   } catch (ex) {
     if (ex instanceof ApiError && ex.code === 'session_expired') ctx.expired();
+    if (ex instanceof ApiError && ex.code === 'mfa_required') { S.mfaOk = false; refresh(); }
     throw ex;
   }
 }
@@ -46,6 +48,7 @@ export async function routePlatform(path) {
     }
   }
   if (!session.is_platform_admin) { location.hash = '#/home'; return true; }
+  if (!S.mfaOk && !(await mfaGate(path))) return true;
   const parts = path.split('/').filter(Boolean);
   let tab = parts[1] || 'companies';
   const id = parts[2] ? decodeURIComponent(parts[2]) : null;
@@ -69,6 +72,73 @@ export async function routePlatform(path) {
   };
   await run();
   return true;
+}
+
+// ---------------------------------------------------------- second factor
+// Every platform_* function needs aal2 (security P6-1). After the SMS sign-in (aal1) the panel asks
+// for a TOTP code; the first time it enrolls the authenticator app (QR drawn locally from the otpauth
+// URI, never an image from the network). Returns true when the session is aal2.
+async function mfaGate(path) {
+  const MF = t.added.platformMfa;
+  let st;
+  try { st = await ctx.backend.mfa.status(); } catch (ex) {
+    render(h('main', { class: 'page' }, errorCard(ex, () => routePlatform(path))));
+    return false;
+  }
+  if (st.current === 'aal2') { S.mfaOk = true; return true; }
+  const verified = st.factors.find((f) => f.verified);
+  let factorId = verified ? verified.id : null;
+  const box = h('div', { class: 'stack' });
+  const codeIn = h('input', { class: 'input input--ltr', id: 'mfa-code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code',
+    maxlength: 6, dir: 'ltr', pattern: '[0-9]*' });
+  const err = h('p', { class: 'field__error', id: 'mfa-code-err', role: 'alert', hidden: true });
+  codeIn.setAttribute('aria-describedby', 'mfa-code-err');
+  const submit = h('button', { class: 'btn btn--primary btn--block btn--lg', type: 'submit' }, verified ? MF.challengeSubmit : MF.enrollSubmit);
+  const fieldEl = h('div', { class: 'field' }, h('label', { class: 'field__label', for: 'mfa-code' }, MF.codeLabel), codeIn, err);
+  const form = h('form', { class: 'stack', novalidate: true }, fieldEl, submit);
+  const showErr = (text) => setFieldError(fieldEl, codeIn, err, text);
+  const signOut = h('button', { class: 'btn btn--plain btn--block', type: 'button' }, t.parent.settings.signOut);
+  signOut.addEventListener('click', () => ctx.signOut());
+  render(h('main', { class: 'page', 'data-mfa': verified ? 'challenge' : 'enroll' },
+    h('div', { class: 'stack stack--lg' },
+      h('h1', { class: 'text-title-1', tabindex: '-1' }, verified ? MF.challengeTitle : MF.enrollTitle),
+      h('p', { class: 'text-callout text-secondary' }, verified ? MF.challengeBody : MF.enrollBody),
+      box, form, signOut)));
+  if (!verified) {
+    try {
+      const en = await ctx.backend.mfa.enroll();
+      factorId = en.factorId;
+      const qr = totpQrSvg(en.uri, { label: MF.qrLabel });
+      qr.setAttribute('width', '208');
+      qr.setAttribute('height', '208');
+      box.append(h('div', { class: 'mfa-qr' }, qr),
+        h('p', { class: 'text-footnote text-secondary' }, MF.manualKey),
+        h('p', { class: 'text-callout' }, ltr(en.secret)));
+    } catch (ex) {
+      box.append(h('p', { class: 'banner banner--warning', role: 'status' },
+        ex instanceof ApiError && ex.code === 'mfa_not_enabled' ? MF.notSetUp : errorText(ex)));
+      submit.disabled = true;
+    }
+  }
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = codeIn.value.replace(/\D/g, '');
+    showErr(null);
+    if (!/^\d{6}$/.test(code) || !factorId) { showErr(t.auth.otpWrong); codeIn.focus(); return; }
+    submit.disabled = true;
+    try {
+      await ctx.backend.mfa.verify(factorId, code);
+      S.mfaOk = true;
+      toast(MF.done);
+      refresh();
+    } catch (ex) {
+      submit.disabled = false;
+      showErr(errorText(ex));
+      codeIn.select();
+    }
+  });
+  codeIn.focus();
+  return false;
 }
 
 function shell(active) {
@@ -521,7 +591,60 @@ async function viewLog(main, _id, live) {
     privacyNote()));
 }
 
+// ============================================== data requests + support contact
+async function viewRequests(main, _id, live) {
+  const R = t.added.platformRequests;
+  const PC = t.added.platformContact;
+  const [list, contact] = await Promise.all([api('platform_data_requests'), api('platform_contact')]);
+  if (!live()) return;
+  const statusPill = (st) => {
+    const [cls, ic] = { open: ['status--waiting', 'i-clock'], done: ['status--done', 'i-check'], canceled: ['status--cancelled', 'i-x'] }[st] || ['status--waiting', 'i-clock'];
+    return h('span', { class: `status ${cls}` }, icon(ic), R[st] || st);
+  };
+  const rows = list.map((r) => {
+    const phone = formatPhoneLocal(r.phone ? `+${String(r.phone).replace(/^\+/, '')}` : '') || '—';
+    const done = r.status === 'open' ? button(R.complete, { kind: r.kind === 'delete' ? 'danger' : 'secondary', onclick: () => {
+      formSheet(fill(r.kind === 'delete' ? R.completeDeleteTitle : R.completeExportTitle, { phone }), (form) => {
+        if (r.kind === 'delete') form.append(h('p', { class: 'text-callout text-secondary' }, R.completeDeleteBody));
+        const note = field(R.note, textarea('', { maxlength: 200, rows: 2 }), { optional: true });
+        form.append(note.el);
+        return async () => {
+          await api('platform_complete_data_request', { p_request: r.id, p_note: clean(note.control.value) || null });
+          toast(R.completed);
+          refresh();
+          return true;
+        };
+      }, { submitLabel: R.complete, danger: r.kind === 'delete' });
+    } }) : statusPill(r.status);
+    return listRow({
+      iconName: r.kind === 'delete' ? 'i-x' : 'i-share', iconTone: r.kind === 'delete' ? 'danger' : 'soft',
+      title: `${r.kind === 'delete' ? R.delete : R.export} · ${phone}`,
+      subtitle: [(r.companies || []).join('، '), fill(R.since, { date: formatDate(r.created_at) })].filter(Boolean).join(' · '),
+      trailing: done,
+    });
+  });
+  const phone = field(PC.phoneLabel, input(contact?.phone ? formatPhoneLocal(contact.phone) : '', { inputmode: 'tel', dir: 'ltr', autocomplete: 'off' }), { optional: true });
+  const email = field(PC.emailLabel, input(contact?.email || '', { type: 'email', dir: 'ltr' }), { optional: true });
+  const wa = field(PC.whatsappLabel, input(contact?.whatsapp || '', { type: 'url', dir: 'ltr' }), { optional: true });
+  const save = button(t.common.save, { kind: 'primary', sm: false });
+  save.addEventListener('click', () => act(save, async () => {
+    const ph = clean(phone.control.value);
+    const norm = ph ? normalizeSaudiPhone(ph) : null;
+    phone.setError(null);
+    if (ph && !norm) { phone.setError(t.auth.phoneInvalid); return; }
+    const r = await api('platform_set_contact', { p_phone: norm, p_email: clean(email.control.value) || null, p_whatsapp: clean(wa.control.value) || null });
+    phone.control.value = r?.phone ? formatPhoneLocal(r.phone) : '';
+    toast(PC.saved);
+  }));
+  put(main, stack(
+    pageHead(R.title),
+    rows.length ? listGroup({ rows }) : emptyState({ iconName: 'i-shield', title: R.empty }),
+    section(PC.settingsTitle, h('div', { class: 'card stack stack--md', 'data-contact-form': '' }, phone.el, email.el, wa.el, save)),
+    privacyNote()));
+}
+
 const VIEWS = {
+  requests: viewRequests,
   companies: viewCompanies,
   company: viewCompany,
   plans: viewPlans,

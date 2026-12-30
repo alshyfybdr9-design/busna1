@@ -1,7 +1,7 @@
 // Self-contained fixtures created as postgres INSIDE the test transaction (rolled back afterwards).
 // Two companies (A, B), each with owner, driver, attendant, a parent with one child, and a
 // stranger parent (guardian in the company but of a different child).
-import { uuid } from './helpers.mjs';
+import { uuid, MFA_USERS } from './helpers.mjs';
 
 let phoneSeq = 0;
 function phone() {
@@ -96,6 +96,7 @@ export async function twoCompanies(c) {
   // a platform owner (no company membership)
   const admin = await user(c);
   await c.query(`insert into public.platform_admins(user_id) values ($1)`, [admin]);
+  MFA_USERS.add(admin);   // signs in with TOTP (aal2)
   return { A, B, admin };
 }
 

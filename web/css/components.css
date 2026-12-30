@@ -51,7 +51,7 @@
 }
 
 .topbar__lead { display: flex; justify-content: flex-start; align-items: center; min-inline-size: 0; }
-.topbar__trail { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-1); min-inline-size: 0; }
+.topbar__trail { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-2); min-inline-size: 0; }
 
 .topbar__title {
   font-size: var(--text-headline);
@@ -984,7 +984,7 @@ label.list-row:active { background: var(--color-fill); }
   position: relative;
 }
 /* Extend hit area to 44px without changing the look */
-.chip::before { content: ""; position: absolute; inset: -4px 0; }
+.chip::before { content: ""; position: absolute; inset: -4px 0; } /* 38 + 8 = 46px hit area (fits inside .chips padding) */
 .chip[aria-pressed="true"],
 .chip[aria-selected="true"] {
   background: var(--color-primary);
@@ -1964,8 +1964,7 @@ a.sync-pill:active { opacity: 0.7; }
    Every <td> gets data-label="column name" (shown as a label on phones).
    Mark the main cell with .table__primary and the actions cell with .table__actions. */
 .table__actions { text-align: end; }
-.table__actions .btn { min-block-size: 36px; }
-.table__actions .btn::before { content: ""; position: absolute; inset: -4px 0; }
+.table__actions .btn { min-block-size: var(--tap-min); }
 
 @media (max-width: 767.98px) {
   .table-wrap--responsive {
@@ -2573,3 +2572,90 @@ a.sync-pill:active { opacity: 0.7; }
 }
 .install-steps__key .icon { --icon-size: 20px; }
 .install-steps strong { font-weight: var(--weight-semibold); }
+
+/* =========================================================================
+   28. Stage 7 QA fixes
+   ========================================================================= */
+/* Chips: 38px visual, 44px hit area (see .chip::before) */
+.chip { min-block-size: 38px; }
+
+/* Links inside table cells: hit area grows into the cell padding (no layout change) */
+.table td a:not(.btn),
+.table .link { position: relative; display: inline-block; max-inline-size: 100%; }
+.table td a:not(.btn)::after,
+.table .link::after {
+  content: "";
+  position: absolute;
+  inset: -12px -4px;
+}
+.link { color: var(--color-link); font-weight: var(--weight-semibold); }
+.link:hover { text-decoration: underline; }
+
+/* Interactive sheet grabber (a <button>): 44px tall hit area, same look */
+button.sheet__grabber {
+  block-size: var(--tap-min);
+  margin-block-end: -14px;          /* keeps the header where it was */
+  padding: 0;
+  border: 0;
+  background: transparent;
+  z-index: 1;
+}
+button.sheet__grabber:focus-visible { outline-offset: -4px; border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; }
+
+/* Grid/split children may shrink (prevents 360px overflow from wide content) */
+.split > *,
+.grid > *,
+.form-grid > * { min-inline-size: 0; }
+
+/* Student card preview scales down in narrow columns (print stays real size) */
+.student-cards { container-type: inline-size; grid-template-columns: repeat(auto-fill, min(85.6mm, 100%)); }
+@container (max-width: 323px) { .student-card { zoom: 0.9; } }
+@container (max-width: 291px) { .student-card { zoom: 0.8; } }
+@media print {
+  .student-cards { container-type: normal; grid-template-columns: repeat(2, 85.6mm); }
+  .student-card { zoom: 1 !important; }
+}
+
+/* Top tabs: focus ring drawn inside (the scroller would clip it); tighter tabs in the desktop bar */
+.toptabs__item:focus-visible { outline-offset: -3px; border-radius: var(--radius-sm); }
+@media (min-width: 1024px) {
+  .topbar--dash { column-gap: var(--space-3); }
+  .topbar--dash .toptabs__item { padding-inline: 8px; }
+  .topbar--dash .toptabs__item[aria-selected="true"]::after,
+  .topbar--dash .toptabs__item[aria-current="page"]::after { inset-inline: 8px; }
+  .topbar--dash .toptabs__list { gap: 0; }
+}
+/* Below 1440px the brand shows the mark only, so all 13 owner tabs fit at 1280px */
+@media (min-width: 1024px) and (max-width: 1439.98px) {
+  .topbar--dash .topbar__brand-text { display: none; }
+}
+
+/* List rows with a wide trailing control (e.g. a phone button): the control wraps
+   under the text instead of squeezing the name letter by letter. */
+.list-row { flex-wrap: wrap; row-gap: var(--space-2); }
+.list-row__body { flex: 1 1 8em; }
+.list-row > .btn:last-child,
+.list-row > .list-row__value:last-child { margin-inline-start: auto; }
+
+/* Segmented with 4+ options (e.g. attendant roster filters) on narrow phones */
+.segmented__item span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.segmented:has(> .segmented__item:nth-child(4)) .segmented__item span {
+  padding-inline: 4px;
+  font-size: var(--text-footnote);
+}
+
+/* Extra statuses from UX §16.3 final labels */
+.status--attention { --status-bg: var(--color-danger-soft); --status-fg: var(--color-on-danger-soft); }   /* trip «تحتاج تصرّف» */
+.status--pending   { --status-bg: var(--color-neutral-soft); --status-fg: var(--color-on-neutral-soft); } /* payment «قيد التأكيد» */
+.status--refunded  { --status-bg: transparent; --status-fg: var(--color-text-secondary); border-color: var(--color-border-strong); } /* «مسترجعة» */
+.status--refund    { --status-bg: var(--color-warning-soft); --status-fg: var(--color-on-warning-soft); } /* «تحتاج استرجاع» */
+
+/* Tab bar labels never run into each other (large text / long labels) */
+.tabbar__item { min-inline-size: 0; }
+.tabbar__item > span:not(.tabbar__badge):not(.visually-hidden) {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-inline: 2px;
+}

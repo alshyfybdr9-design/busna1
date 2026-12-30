@@ -33,12 +33,20 @@ export async function tx(fn) {
   }
 }
 
-/** Switch the current transaction to act as an authenticated user. */
-export async function actAs(c, uid, role = 'authenticated') {
-  const claims = uid
-    ? JSON.stringify({ sub: uid, role })
-    : JSON.stringify({ role });
-  await c.query(`select set_config('request.jwt.claims', $1, true)`, [claims]);
+// Users who sign in with a second factor (platform admins, P6-1). Their tokens carry aal2.
+export const MFA_USERS = new Set();
+
+/**
+ * Switch the current transaction to act as an authenticated user.
+ * Tokens carry `aal` like Supabase Auth's: 'aal1' after SMS OTP, 'aal2' for MFA_USERS.
+ * opts.aal overrides it; opts.aal = null sends a token WITHOUT the claim (not issued by Supabase Auth).
+ */
+export async function actAs(c, uid, role = 'authenticated', opts = {}) {
+  const aal = 'aal' in opts ? opts.aal : (MFA_USERS.has(uid) ? 'aal2' : 'aal1');
+  const claims = { role };
+  if (uid) claims.sub = uid;
+  if (uid && aal) claims.aal = aal;
+  await c.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims)]);
   if (uid) await c.query(`select set_config('request.jwt.claim.sub', $1, true)`, [uid]);
   await c.query(`set local role ${role === 'anon' ? 'anon' : role}`);
 }

@@ -4,3 +4,5 @@ node_modules/
 web/config.js
 *.log
 .DS_Store
+# e2e harness (scripts/e2e): downloaded PostgREST binary, local certs and run files
+scripts/e2e/.bin/

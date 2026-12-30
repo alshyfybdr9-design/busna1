@@ -235,6 +235,7 @@ function statusChip(cls, iconName, text) {
 function tripStatusChip(status) {
   if (status === 'planned') return statusChip('status--scheduled', 'i-calendar', C.tripStatusPlanned);
   if (status === 'completed') return statusChip('status--done', 'i-check', C.tripStatusEnded);
+  if (status === 'blocked') return statusChip('status--attention', 'i-alert', t.added.owner.tripStatus.blocked || C.tripStatusRunning);
   return statusChip('status--running', 'dot', C.tripStatusRunning);
 }
 
@@ -300,7 +301,9 @@ function tripCard(trip, isNext) {
   let note = null;
   if (isNext) {
     if (driver && trip.status === 'planned') {
-      const early = trip.start_opens_at && Date.now() < Date.parse(trip.start_opens_at);
+      // the server's window: 60 minutes before the scheduled time (same rule as start_trip)
+      const opensAt = trip.start_opens_at || (trip.scheduled_at ? new Date(Date.parse(trip.scheduled_at) - 3600e3).toISOString() : null);
+      const early = opensAt && Date.now() < Date.parse(opensAt);
       const btn = big(h('button', { class: 'btn btn--primary btn--block', type: 'button' }, icon('i-play'), h('span', {}, D.today.start)));
       if (early) {
         btn.disabled = true;
@@ -836,7 +839,10 @@ function childCard(st, stop, dir) {
   const card = h('div', { class: 'card stack stack--sm' }, head);
   if (!pending) {
     const chip = stateChip(st, dir);
-    if (chip) card.append(h('div', {}, chip));
+    const fix = correctable(st) && isRunning()
+      ? h('button', { class: 'btn btn--plain btn--sm', type: 'button', 'data-correct': '' }, t.added.correction.action) : null;
+    if (fix) fix.addEventListener('click', () => openCorrection(st));
+    if (chip || fix) card.append(h('div', { class: 'row row--between' }, chip, fix));
     return card;
   }
   const boardStop = (dir === 'to_school' && !stop.school) || (dir === 'to_home' && stop.school);
@@ -1288,8 +1294,48 @@ function openActions(st) {
       ? listRow({ iconName: 'i-user-check', title: D.stop.handover, tall: true, onclick: go(() => openHandover(st)) })
       : listRow({ iconName: 'i-school', title: D.stop.dropped, tall: true, onclick: go(() => record('drop', st, {}, { text: dropText(st) })) }));
   }
+  if (correctable(st)) rows.push(listRow({ iconName: 'i-refresh', iconTone: 'neutral', title: t.added.correction.action, tall: true, onclick: go(() => openCorrection(st)) }));
   if (st.has_medical_note) rows.push(listRow({ iconName: 'i-medical', iconTone: 'danger', title: C.medicalBadge, tall: true, onclick: go(() => openMedical(st)) }));
   s.body.append(rows.length ? listGroup({ rows }) : h('p', { class: 'text-callout text-secondary' }, stateChip(st, dir)));
+  s.open();
+}
+
+// ==================================================================== correction
+// After the 10-second undo: an appended, audited correction with a reason (R-33). A wrong «نزل» goes
+// back to «في الباص» (the trip cannot end with the child on board), a wrong «ركب» to «ما ركب».
+const correctable = (st) => ['boarded', 'dropped', 'no_show'].includes(st.status);
+
+function openCorrection(st) {
+  const CR = C.correction;
+  const AX = t.added.correction;
+  if (!isRunning()) { toast(AT.trip.notStarted); return; }
+  if (!navigator.onLine) { toast(AX.onlineOnly, { danger: true }); return; }
+  const to = st.status === 'boarded' ? 'not_boarded' : 'boarded';
+  const s = sheetDialog(`${CR.title} · ${st.full_name}`);
+  let reason = null;
+  const submit = h('button', { class: 'btn btn--primary btn--block btn--lg', type: 'button', disabled: true }, CR.submit);
+  const reasons = segmented('corr-reason', CR.reasonLabel,
+    [['mistake', CR.reasonMistake], ['wrong_child', CR.reasonWrongChild], ['other', CR.reasonOther]].map(([value, label]) => ({ value, label })),
+    null, (v) => { reason = v; submit.disabled = false; });
+  s.body.append(
+    h('p', { class: 'text-callout text-secondary' }, CR.body),
+    h('p', { class: 'text-subhead text-secondary' }, AX.targetLabel),
+    h('p', { class: 'text-title-3 weight-semibold', 'data-correct-to': to }, to === 'boarded' ? AX.toOnBoard : AX.toNotBoarded),
+    h('p', { class: 'text-subhead text-secondary' }, CR.reasonLabel), reasons, submit);
+  submit.addEventListener('click', async () => {
+    if (!reason) return;
+    setBusy(submit, true);
+    try {
+      await ctx.backend.rpc('correct_trip_record', { p_trip: S.tripId, p_student: st.student_id, p_to: to, p_reason: reason });
+      s.close();
+      toast(CR.done);
+      await refresh({ force: true });
+    } catch (ex) {
+      setBusy(submit, false);
+      if (ex instanceof ApiError && ex.code === 'session_expired') { ctx.expired(); return; }
+      toast(errorText(ex), { danger: true });
+    }
+  });
   s.open();
 }
 

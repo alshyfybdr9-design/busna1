@@ -35,6 +35,8 @@ function mapAuthError(error) {
   if (!error) return new ApiError('unknown');
   const code = error.code || '';
   const msg = String(error.message || '');
+  if (/^mfa_.*(not_enabled|disabled)/.test(code)) return new ApiError('mfa_not_enabled');
+  if (code === 'mfa_verification_failed' || code === 'mfa_challenge_expired') return new ApiError('otp_invalid');
   if (code === 'otp_expired' || /expired/i.test(msg)) return new ApiError('otp_expired');
   if (code === 'over_sms_send_rate_limit') return new ApiError('sms_rate_limited');
   if (code === 'over_request_rate_limit' || error.status === 429) return new ApiError('rate_limited');
@@ -102,6 +104,36 @@ function realBackend(client, cfg = {}) {
 
     async signOut() {
       await client.auth.signOut().catch(() => {});
+    },
+
+    /** Second factor (Supabase TOTP MFA), required by the platform panel (security P6-1). */
+    mfa: {
+      async status() {
+        const { data, error } = await client.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (error) throw mapAuthError(error);
+        const f = await client.auth.mfa.listFactors();
+        if (f.error) throw mapAuthError(f.error);
+        const all = (f.data && f.data.all) || [];
+        return {
+          current: data.currentLevel, next: data.nextLevel,
+          factors: all.filter((x) => x.factor_type === 'totp').map((x) => ({ id: x.id, verified: x.status === 'verified' })),
+        };
+      },
+      /** Starts a TOTP enrollment (old unfinished ones are removed first). Returns { factorId, uri, secret }. */
+      async enroll() {
+        const f = await client.auth.mfa.listFactors();
+        for (const x of ((f.data && f.data.all) || []).filter((y) => y.factor_type === 'totp' && y.status !== 'verified')) {
+          await client.auth.mfa.unenroll({ factorId: x.id }).catch(() => {});
+        }
+        const { data, error } = await client.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Busna' });
+        if (error) throw mapAuthError(error);
+        return { factorId: data.id, uri: data.totp.uri, secret: data.totp.secret };
+      },
+      /** Challenge + verify: on success the session is upgraded to aal2. */
+      async verify(factorId, code) {
+        const { error } = await client.auth.mfa.challengeAndVerify({ factorId, code });
+        if (error) throw mapAuthError(error);
+      },
     },
 
     async rpc(name, args = {}) {

@@ -512,6 +512,34 @@ export function ownerRpcs({ W, fail, me }) {
       const w = W();
       const s = studentOf(w, p_student);
       if (s.status === 'pending') s.status = 'active';
+      if (w.requests) delete w.requests[p_student];
+    },
+    reject_student_request({ p_student }) {
+      const w = W();
+      const s = studentOf(w, p_student);
+      if (s.status !== 'pending') fail('not_found');
+      w.students = w.students.filter((x) => x.id !== p_student);
+      if (w.requests) delete w.requests[p_student];
+    },
+    owner_student_requests() {
+      const w = W();
+      return w.students.filter((s) => s.status === 'pending').map((s) => ({
+        student_id: s.id, full_name: s.full_name, school_name: w.requests?.[s.id]?.school_name || null, district: w.requests?.[s.id]?.district || null,
+        note: w.requests?.[s.id]?.note || null, guardian_name: w.requests?.[s.id]?.guardian_name || 'ولي أمر تجريبي', guardian_phone: '+966500000077',
+        relation: 'father', created_at: s.created_at || new Date().toISOString() }));
+    },
+    correct_trip_record({ p_trip, p_student, p_to, p_reason }) {
+      const w = W();
+      if (myRole() !== 'owner') fail('not_found');
+      const tr = tripOf(w, p_trip);
+      const x = tr.students.find((y) => y.student_id === p_student) || fail('not_found');
+      if (!['in_progress', 'blocked'].includes(tr.status)) fail('trip_not_running');
+      if (!['wrong_child', 'mistake', 'other'].includes(p_reason)) fail('invalid_input');
+      if (p_to === 'boarded' && ['dropped', 'no_show'].includes(x.status)) Object.assign(x, { status: 'boarded', dropped_at: null, handed_to_name: null, handed_to_relation: null });
+      else if (p_to === 'not_boarded' && x.status === 'boarded') Object.assign(x, { status: 'no_show', boarded_at: null });
+      else fail('invalid_state');
+      audit(w, 'trip.correction', 'trip');
+      return { ok: true, student_id: p_student, status: x.status };
     },
     assign_student({ p_student, p_route, p_stop, p_direction }) {
       const w = W();

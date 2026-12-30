@@ -75,6 +75,11 @@ function calls(A) {
     ['mgr', `select public.owner_conversation($1)`, [A.conversation]],
     ['mgr', `select public.send_company_message($1, 'أهلًا، تم استلام رسالتك')`, [A.conversation]],
     ['owner', `select public.set_conversation_closed($1, true)`, [A.conversation]],
+    // stage 6: the company side of platform billing
+    ['mgr', `select public.company_subscription($1)`, [A.id]],
+    ['owner', `select public.create_platform_payment($1)`, [A.pinvoice]],
+    ['owner', `select public.my_platform_payment($1)`, [A.ppayment]],
+    ['owner', `select public.platform_pay_status_check($1)`, [A.ppayment]],
   ];
 }
 
@@ -87,6 +92,13 @@ async function preparePay4(c, A) {
   A.refundDue = (await c.query(`insert into public.payments(company_id, invoice_id, guardian_id, amount_halalas) values ($1,$2,$3,35000) returning id`,
     [A.id, inv, A.guardian])).rows[0].id;
   await c.query(`update public.payments set status='refund_due', needs_refund=true, tap_charge_id='chg_MATRIX0001' where id=$1`, [A.refundDue]);
+  const plan = (await c.query(`select id from public.plans where is_active limit 1`)).rows[0].id;
+  const sub = (await c.query(`insert into public.company_subscriptions(company_id, plan_id, starts_on, trial_ends_on) values ($1,$2,current_date,current_date + 14)
+                              on conflict (company_id) do update set plan_id = excluded.plan_id returning id`, [A.id, plan])).rows[0].id;
+  A.pinvoice = (await c.query(`insert into public.platform_invoices(company_id, subscription_id, amount_halalas, period_start, period_end, due_on)
+                               values ($1,$2,20000,current_date,current_date + 30,current_date + 7) returning id`, [A.id, sub])).rows[0].id;
+  A.ppayment = (await c.query(`insert into public.platform_payments(company_id, invoice_id, payer_user_id, amount_halalas) values ($1,$2,$3,20000) returning id`,
+    [A.id, A.pinvoice, A.owner])).rows[0].id;
 }
 
 t('every new company RPC: owner allowed; staff only for manager work; parent, crew, other company, platform admin refused', async () => {
