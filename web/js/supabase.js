@@ -72,9 +72,12 @@ async function loadConfig() {
   }
 }
 
-function realBackend(client) {
+function realBackend(client, cfg = {}) {
+  // Web Push public key (65-byte P-256 point, base64url). Optional: without it, push stays off.
+  const vapid = typeof cfg.VAPID_PUBLIC_KEY === 'string' && /^B[A-Za-z0-9_-]{86}$/.test(cfg.VAPID_PUBLIC_KEY) ? cfg.VAPID_PUBLIC_KEY : null;
   return {
     mode: 'real',
+    vapidPublicKey: vapid,
 
     async sendOtp(phoneE164) {
       const { error } = await client.auth.signInWithOtp({ phone: phoneE164, options: { channel: 'sms' } });
@@ -156,7 +159,7 @@ export function getBackend() {
       const client = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
         auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'busna-auth' },
       });
-      return realBackend(client);
+      return realBackend(client, cfg);
     })();
   }
   return backendPromise;

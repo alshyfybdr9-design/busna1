@@ -221,6 +221,11 @@ export function viewPayReturn() {
       text.textContent = P.failedBody;
       const again = h('a', { class: 'btn btn--primary btn--block', href: `#/parent/invoice/${st.invoice_id}` }, P.tryAgain);
       actions.append(again, back);
+    } else if (state === 'refund_due') {
+      iconWrap.replaceWith(h('span', { class: 'empty__icon' }, icon('i-info')));
+      title.textContent = t.added.payRefund.returnTitle;
+      text.textContent = t.added.payRefund.returnBody;
+      actions.append(back);
     } else if (state === 'canceled') {
       location.hash = `#/parent/invoice/${st.invoice_id}`;
       toast(P.cancelledByUser);
@@ -238,6 +243,7 @@ export function viewPayReturn() {
     if (st.status === 'captured' || st.invoice_status === 'paid') return show('paid', st), true;
     if (st.status === 'failed') return show('failed', st), true;
     if (st.status === 'canceled') return show('canceled', st), true;
+    if (st.status === 'refund_due') return show('refund_due', st), true;
     return false;
   };
 

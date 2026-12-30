@@ -176,7 +176,7 @@ export function buildOwnerPay(w) {
     if (k % 3 === 0) {
       Object.assign(i, { status: 'paid', paid_at: iso(-(k % 2 + 1) * 24 * 60 * MIN) });
       pay(i, 'captured', (k % 2 + 1) * 24 * 60 * MIN);
-      if (k === 6) pay(i, 'captured', 20 * 60 * MIN, { needs_refund: true, tap_status: 'CAPTURED' });   // a second capture
+      if (k === 6) pay(i, 'refund_due', 20 * 60 * MIN, { needs_refund: true, tap_status: 'CAPTURED', verified_at: iso(-19 * MIN) });   // a second capture
     } else if (k === 5) {
       pay(i, 'failed', 3 * 60 * MIN);
     } else if (k === 8) {
@@ -200,7 +200,7 @@ export function ownerPayRpcs({ W, PW, fail, me }) {
       discount_halalas: i.discount_halalas, discount_reason: i.discount_reason, amount_halalas: i.amount_halalas,
       status: state(i, PW().payments), due_on: i.due_on, paid_at: i.paid_at, created_at: i.created_at, canceled_reason: i.canceled_reason,
       refund_note: i.refund_note, guardians: (w.guardians?.[i.student_id] || []).length,
-      needs_refund: PW().payments.some((p) => p.invoice_id === i.id && p.needs_refund),
+      needs_refund: PW().payments.some((p) => p.invoice_id === i.id && p.needs_refund && !p.refunded_at),
     };
   };
   const covers = (w, f) => w.students.filter((s) => s.status === 'active' && (!f.school_id || s.school_id === f.school_id)
@@ -228,7 +228,7 @@ export function ownerPayRpcs({ W, PW, fail, me }) {
           overdue_count: cnt((i) => i.status === 'overdue'), overdue_halalas: sum((i) => i.status === 'overdue'),
           paid_count: cnt((i) => i.status === 'paid'), paid_halalas: sum((i) => i.status === 'paid'),
           refunded_count: cnt((i) => i.status === 'refunded'), canceled_count: cnt((i) => i.status === 'canceled'),
-          needs_refund_count: pw.payments.filter((p) => p.needs_refund && inv.some((i) => i.id === p.invoice_id)).length,
+          needs_refund_count: pw.payments.filter((p) => p.needs_refund && !p.refunded_at && inv.some((i) => i.id === p.invoice_id)).length,
         },
         invoices: inv.sort((a, b) => (b.status === 'overdue') - (a.status === 'overdue') || (a.status === 'canceled') - (b.status === 'canceled')
           || b.invoice_no - a.invoice_no),
@@ -240,7 +240,18 @@ export function ownerPayRpcs({ W, PW, fail, me }) {
       return { ...row(w, i), lines: lines(i), payments: PW().payments.filter((p) => p.invoice_id === i.id)
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
         .map((p) => ({ id: p.id, status: p.status, amount_halalas: p.amount_halalas, created_at: p.created_at, verified_at: p.verified_at,
-          tap_charge_id: p.tap_charge_id, tap_reference: p.tap_reference, tap_status: p.tap_status, needs_refund: p.needs_refund, payer_name: p.payer_name })) };
+          tap_charge_id: p.tap_charge_id, tap_reference: p.tap_reference, tap_status: p.tap_status, needs_refund: p.needs_refund && !p.refunded_at,
+          refunded_at: p.refunded_at || null, refund_note: p.refund_note || null, payer_name: p.payer_name })) };
+    },
+    // security round 3 (P4-2): the owner records a refund done in the Tap dashboard
+    mark_payment_refunded({ p_payment, p_note }) {
+      owner();
+      const p = PW().payments.find((x) => x.id === p_payment) || fail('not_found');
+      const note = String(p_note || '').trim();
+      if (note.length < 3 || note.length > 200) fail('invalid_input');
+      if (!p.needs_refund || p.refunded_at) fail('invalid_state');
+      Object.assign(p, { refunded_at: new Date().toISOString(), refund_note: note });
+      return { payment_id: p.id, refunded: true };
     },
     save_fee_plan({ p_company, p_plan, p_name, p_school, p_route, p_period, p_amount_halalas }) {
       const w = company(p_company);

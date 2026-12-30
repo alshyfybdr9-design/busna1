@@ -19,6 +19,7 @@
 
 import { buildOwnerWorld, ownerRpcs } from './demo-owner.js';
 import { buildParentPay, parentPayRpcs, buildOwnerPay, ownerPayRpcs } from './demo-pay.js';
+import { buildChatWorld, chatRpcs } from './demo-chat.js';
 
 const KEY = 'busna.demo.session';
 const MIN = 60_000;
@@ -645,6 +646,16 @@ export function createDemoBackend(ApiError) {
     fail, me: meOwner });
   Object.assign(rpcs, owPay);
   const edge = parentPay.functions;
+
+  // stage 5: messages, the write-only medical note, push subscriptions (demo-chat.js)
+  let chatWorld = null;
+  Object.assign(rpcs, chatRpcs({
+    CW: () => { if (!chatWorld) chatWorld = buildChatWorld(COMPANY); return chatWorld; },
+    fail,
+    isFamily: () => read().phone === '+966500000105',
+    children: () => W().children,
+    companyMember: meOwner,
+  }));
 
   // N-1: 0500000120 was invited as a driver; the invite shows after sign-in until accepted or declined
   let inviteState = 'open';

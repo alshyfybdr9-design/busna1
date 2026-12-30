@@ -36,6 +36,7 @@ export const IDS = {
   stopA1: 'ab000000-0000-4000-8000-000000000001',
   schoolA: 'a7000000-0000-4000-8000-000000000001',
   khaledReceiver: 'a8000000-0000-4000-8000-000000000001', // authorized for سارة
+  convA1: 'ae000000-0000-4000-8000-000000000001', // stage 5 seed: أبو سارة ↔ company A (last company message unread)
 };
 
 const config = {

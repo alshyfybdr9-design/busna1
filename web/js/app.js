@@ -11,6 +11,7 @@ import {
 import { initParent, routeParent, leaveScreen, applyTheme, resetParentCache } from './parent.js';
 import { initCrew, routeCrew, leaveCrew, resetCrew } from './crew.js';
 import { initOwner, routeOwner, leaveOwner, resetOwner } from './owner.js';
+import { signOutPush, syncPush } from './push.js';
 
 const ROLE_KEY = 'busna.role';
 
@@ -191,8 +192,10 @@ const HOME_LABEL = {
 };
 const HOME_ICON = { company: 'i-chart', crew: 'i-bus', parent: 'i-child', platform: 'i-shield' };
 
+let pushSynced = false;
 async function loadSession() {
   state.session = await state.backend.rpc('my_session');
+  if (!pushSynced) { pushSynced = true; syncPush(state.backend); }   // keeps this device's push row current
   return state.session;
 }
 
@@ -306,6 +309,8 @@ async function viewRoleHome(home) {
 
 async function doSignOut() {
   await resetCrew(); // sends queued crew records if it can, then forgets trip data (R-85)
+  await signOutPush(state.backend); // this device stops getting this user's notifications (ux.md §4.18)
+  pushSynced = false;
   try { await state.backend.signOut(); } finally {
     clearLocalAppData();
     resetParentCache();

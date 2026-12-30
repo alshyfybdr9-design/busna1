@@ -126,6 +126,8 @@ export function errorText(err) {
     case 'tap_key_missing':
     case 'pay_unavailable': return A.payUnavailable;
     case 'discount_too_big': return A.discountTooBig;
+    case 'message_too_long': return t.parent.messages.tooLong;
+    case 'conversation_closed': return t.parent.messages.blocked;
     default: return t.errors.generic;
   }
 }

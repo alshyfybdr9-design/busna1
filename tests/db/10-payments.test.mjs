@@ -128,11 +128,25 @@ test('a second capture for an already paid invoice is kept as needs_refund; fail
   await confirm(db, p2, IDS.invOmarJan, { charge: 'chg_OK0001' });
   // the declined charge turns out captured after all (Tap retried): the invoice is already paid
   const late = await confirm(db, p1, IDS.invOmarJan, { charge: 'chg_FAIL0001' });
-  assert.deepEqual([late.needs_refund, late.status], [true, 'failed']);
+  assert.deepEqual([late.needs_refund, late.status], [true, 'refund_due']);   // P4-2: final, blocks nothing
   const own = await db.rpc(IDS.ownerA, 'owner_invoice', { p_invoice: IDS.invOmarJan });
   assert.equal(own.needs_refund, true);
-  assert.deepEqual(own.payments.map((p) => [p.status, p.needs_refund]), [['captured', false], ['failed', true]]);
+  assert.deepEqual(own.payments.map((p) => [p.status, p.needs_refund]), [['captured', false], ['refund_due', true]]);
   assert.equal((await db.admin(`select count(*)::int n from public.payments where invoice_id = $1 and status = 'captured'`, [IDS.invOmarJan]))[0].n, 1);
+  // the owner records the refund (owner only, once, audited); the count clears
+  await addStaff(db);
+  for (const who of [STAFF, IDS.parentA1, IDS.ownerB, IDS.driverA]) {
+    await assert.rejects(db.rpc(who, 'mark_payment_refunded', { p_payment: p1, p_note: 'رجعت من Tap' }), NF, who);
+  }
+  await assert.rejects(db.rpc(IDS.ownerA, 'mark_payment_refunded', { p_payment: p1, p_note: 'x' }), pgError('invalid_input'));
+  await assert.rejects(db.rpc(IDS.ownerA, 'mark_payment_refunded', { p_payment: p2, p_note: 'رجعت من Tap' }), pgError('invalid_state'));
+  assert.deepEqual(await db.rpc(IDS.ownerA, 'mark_payment_refunded', { p_payment: p1, p_note: 'رجعت من Tap' }), { payment_id: p1, refunded: true });
+  await assert.rejects(db.rpc(IDS.ownerA, 'mark_payment_refunded', { p_payment: p1, p_note: 'مرة ثانية' }), pgError('invalid_state'));
+  const after = await db.rpc(IDS.ownerA, 'owner_invoice', { p_invoice: IDS.invOmarJan });
+  assert.equal(after.needs_refund, false);
+  assert.equal(after.payments.find((p) => p.id === p1).refund_note, 'رجعت من Tap');
+  assert.equal((await db.admin(`select count(*)::int n from public.audit_log where action = 'payment.refund' and entity_id = $1`, [p1]))[0].n, 1);
+  await assert.rejects(db.as(IDS.ownerA, `insert into public.payment_refunds(company_id, payment_id, note) values ($1, $2, 'xyz')`, [IDS.companyA, p2]), DENIED);
 }));
 
 test('owner: fee plans (owner only), issue invoices (owner + staff, skips duplicates, tells guardians), cross-company refused', () => withDb(async (db) => {
@@ -208,4 +222,20 @@ test('owner: discount (owner only, reason, audited), cancel, mark refunded (stat
     'the payment row keeps what Tap said; the refund is recorded on the invoice');
   const actions = (await db.admin(`select action from public.audit_log where action like 'invoice.%' order by id`)).map((x) => x.action);
   assert.deepEqual(actions, ['invoice.discount', 'invoice.cancel', 'invoice.refund']);
+}));
+
+test('P4-9 invoice numbers count per company; P4-5 pay_status_check is rate limited per user', () => withDb(async (db) => {
+  const nos = await db.admin(`select company_id, invoice_no from public.fee_invoices order by company_id, invoice_no`);
+  assert.deepEqual(nos.filter((x) => x.company_id === IDS.companyB).map((x) => Number(x.invoice_no)), [1001]);
+  assert.deepEqual(nos.filter((x) => x.company_id === IDS.companyA).map((x) => Number(x.invoice_no)), [1001, 1002, 1003, 1004, 1005]);
+  const r = await db.rpc(IDS.ownerB, 'issue_invoices', { p_company: IDS.companyB, p_plan: 'bc000000-0000-4000-8000-000000000001',
+    p_period: 'فبراير 2027', p_due_on: (await db.admin(`select (app.today_riyadh() + 5)::text d`))[0].d });
+  assert.equal(r.created, 1);
+  assert.equal(Number((await db.admin(`select max(invoice_no) n from public.fee_invoices where company_id = $1`, [IDS.companyB]))[0].n), 1002);
+  // pay_status_check: owner of the payment only; 60 per 10 minutes per user
+  const pid = await db.rpc(IDS.parentA1, 'create_payment', { p_invoice: IDS.invSaraJan });
+  await assert.rejects(db.rpc(IDS.parentA2, 'pay_status_check', { p_payment: pid }), NF);
+  assert.equal(await db.rpc(IDS.parentA1, 'pay_status_check', { p_payment: pid }), false, 'no charge yet: nothing to ask Tap');
+  for (let i = 1; i < 60; i++) await db.rpc(IDS.parentA1, 'pay_status_check', { p_payment: pid });
+  await assert.rejects(db.rpc(IDS.parentA1, 'pay_status_check', { p_payment: pid }), pgError('rate_limited'));
 }));

@@ -2,7 +2,7 @@
 // live tracking, absence, history, authorized receivers, notifications, settings, linking.
 // Payments (stage 4) live in pay.js. Messages are left out until their backend exists.
 // Every RPC used here has the same shape in demo.js and in the database.
-import { t, fill, minutesAway, timeAgo, newNotifications } from './copy.js';
+import { t, fill, minutesAway, timeAgo, newNotifications, newMessages } from './copy.js';
 import {
   h, clear, formatTime, formatDate, formatShortDate, riyadhToday, normalizeDigits, digitsOnly,
   normalizeSaudiPhone, formatPhoneLocal, formatAmount, LOCALE, TIME_ZONE,
@@ -15,6 +15,8 @@ import {
 import { createBusMap } from './map.js';
 import { ApiError } from './supabase.js';
 import { initPay, viewPayments, viewInvoice, viewPayReturn, viewDemoTap } from './pay.js';
+import { initChat, viewMessages, viewThread } from './chat.js';
+import { pushState, enablePush, disablePush } from './push.js';
 
 const P = t.parent;
 const A = t.added;
@@ -24,7 +26,7 @@ const MIN = 60_000;
 const THEME_KEY = 'ui.theme'; // device setting, not personal data (kept after sign-out)
 
 let ctx = null;            // { backend, getSession, reloadSession, signOut, homesOf }
-const cache = { children: null, loadedAt: 0, unread: 0 };
+const cache = { children: null, loadedAt: 0, unread: 0, msgUnread: 0 };
 let cleanups = [];
 let afterHome = null;      // one-shot sheet to show over Home (after linking a child)
 
@@ -36,6 +38,12 @@ export function initParent(c) {
     tabbar, paintBadge, onLeave,
     renderFail: (ex, retry, back) => renderFail(ex, retry, back),
     demo: () => ctx.backend.mode === 'demo',
+  });
+  initChat({
+    rpc: (name, args) => rpc(name, args),
+    tabbar, paintBadge, onLeave, every,
+    renderFail: (ex, retry, back) => renderFail(ex, retry, back),
+    setMsgUnread: (n) => { cache.msgUnread = n; paintBadge(); },
   });
 }
 
@@ -69,8 +77,10 @@ function childById(list, id) {
 
 async function refreshUnread() {
   try {
-    const n = await rpc('my_notifications', { p_limit: 50 });
-    cache.unread = n.unread;
+    const [n, conv] = await Promise.all([rpc('my_notifications', { p_limit: 50 }), rpc('my_conversations').catch(() => null)]);
+    // message notifications are counted on the «الرسائل» tab, not twice
+    cache.unread = n.items.filter((x) => !x.read_at && x.kind !== 'message').length;
+    if (conv) cache.msgUnread = conv.reduce((k, c) => k + (c.unread || 0), 0);
     paintBadge();
   } catch { /* badge is optional */ }
 }
@@ -89,6 +99,7 @@ function tabbar(active) {
     ['home', '#/parent', 'i-home', P.tabs.home],
     ['notifications', '#/parent/notifications', 'i-bell', P.tabs.notifications],
     ['payments', '#/parent/payments', 'i-card', P.tabs.payments],
+    ['messages', '#/parent/messages', 'i-chat', P.tabs.messages],
     ['settings', '#/parent/settings', 'i-user', P.tabs.settings],
   ];
   return h('nav', { class: 'tabbar', 'aria-label': t.a11y.tabBar },
@@ -98,13 +109,15 @@ function tabbar(active) {
 }
 
 function paintBadge() {
-  const item = document.querySelector('.tabbar__item[data-tab="notifications"]');
-  if (!item) return;
-  item.querySelector('.tabbar__badge')?.remove();
-  item.querySelector('.visually-hidden')?.remove();
-  if (cache.unread > 0) {
-    item.append(h('span', { class: 'tabbar__badge', 'aria-hidden': 'true' }, String(Math.min(cache.unread, 99))),
-      h('span', { class: 'visually-hidden' }, newNotifications(cache.unread)));
+  for (const [tab, n, label] of [['notifications', cache.unread, newNotifications], ['messages', cache.msgUnread, newMessages]]) {
+    const item = document.querySelector(`.tabbar__item[data-tab="${tab}"]`);
+    if (!item) continue;
+    item.querySelector('.tabbar__badge')?.remove();
+    item.querySelector('.visually-hidden')?.remove();
+    if (n > 0) {
+      item.append(h('span', { class: 'tabbar__badge', 'aria-hidden': 'true' }, String(Math.min(n, 99))),
+        h('span', { class: 'visually-hidden' }, label(n)));
+    }
   }
 }
 
@@ -315,6 +328,11 @@ async function viewChild(id) {
     iconName: 'i-medical', title: C.medical,
     subtitle: c.medical_consent ? C.medicalAllowed : C.medicalNotAllowed, onclick: () => medicalSheet(c),
   });
+  const MN = A.medicalNote;
+  const medicalNote = listRow({
+    iconName: 'i-medical', title: c.has_medical_note ? MN.replace : MN.add,
+    subtitle: c.has_medical_note ? MN.hasNote : MN.noNote, onclick: () => medicalNoteSheet(c),
+  });
   render(
     compactTopbar(c.full_name, { back: '#/parent' }),
     h('main', { class: 'page' },
@@ -333,7 +351,62 @@ async function viewChild(id) {
         listRow({ href: `#/parent/history/${c.id}`, iconName: 'i-calendar', title: C.history }),
         listRow({ href: `#/parent/absence/${c.id}`, iconName: 'i-minus', title: C.absences, value: c.absences.length ? String(c.absences.length) : null }),
         medical,
-      ], footer: C.noDriverCall })));
+        medicalNote,
+      ], footer: C.noDriverCall }),
+      listGroup({ rows: [
+        listRow({ href: `#/parent/messages/${c.company_id}/${c.id}`, iconName: 'i-chat', title: A.messages.entry, subtitle: c.company_name }),
+      ] })));
+}
+
+/** F-2: the parent writes the medical note directly; it is encrypted and never shown back. */
+function medicalNoteSheet(c) {
+  const MN = A.medicalNote;
+  const name = firstName(c.full_name);
+  if (!c.medical_consent) {
+    // consent first (P-02); the consent sheet explains who sees the note
+    toast(MN.needConsent);
+    medicalSheet(c);
+    return;
+  }
+  const s = sheetDialog(fill(MN.title, { name }), { closeLabel: t.common.close });
+  const area = h('textarea', { class: 'textarea', id: 'med-note', maxlength: '1000', placeholder: MN.placeholder, dir: 'auto',
+    'aria-describedby': 'med-note-hint med-note-err' });
+  const counter = h('p', { class: 'field__hint', id: 'med-note-hint' }, MN.hint);
+  const err = h('p', { class: 'field__error', id: 'med-note-err', hidden: true });
+  const field = h('div', { class: 'field' }, h('label', { class: 'field__label', for: 'med-note' }, MN.label), area, counter, err);
+  const save = h('button', { class: 'btn btn--primary btn--block', type: 'submit' }, MN.save);
+  const clearBtn = c.has_medical_note ? h('button', { class: 'btn btn--danger-plain btn--block', type: 'button' }, MN.clear) : null;
+  const form = h('form', { class: 'stack', novalidate: true },
+    h('div', { class: 'banner banner--info', role: 'note' }, icon('i-lock'),
+      h('div', { class: 'banner__body' }, h('p', { class: 'banner__text' }, c.has_medical_note ? `${MN.hasNote}. ${MN.writeOnly}` : MN.writeOnly))),
+    field, h('div', { class: 'btn-stack' }, save, clearBtn));
+  area.addEventListener('input', () => {
+    counter.textContent = area.value.length > 800 ? fill(MN.counter, { n: area.value.length }) : MN.hint;
+  });
+  const submit = async (text, btn, done) => {
+    setBusy(btn, true, t.common.saving);
+    try {
+      await rpc('submit_medical_note', { p_student: c.id, p_text: text });
+      area.value = '';            // never kept on the page after saving
+      cache.children = null;
+      s.close();
+      toast(done);
+      viewChild(c.id);
+    } catch (ex) { setFieldError(field, area, err, errorText(ex)); setBusy(btn, false); }
+  };
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = area.value.trim();
+    if (!v) { setFieldError(field, area, err, MN.empty); return; }
+    if (v.length > 1000) { setFieldError(field, area, err, MN.tooLong); return; }
+    submit(v, save, MN.saved);
+  });
+  clearBtn?.addEventListener('click', async () => {
+    if (!(await confirmDialog({ title: MN.clear, text: fill(MN.clearConfirm, { name }), confirm: MN.clear, danger: true }))) return;
+    submit('', clearBtn, MN.cleared);
+  });
+  s.body.append(form);
+  s.open();
 }
 
 function medicalSheet(c) {
@@ -899,6 +972,7 @@ function notificationText(n) {
     case 'payment_confirmed': return { icon: 'i-check-circle', title: N.paymentConfirmed.title,
       body: fill(N.paymentConfirmed.body, { period: d.period || '', amount: formatAmount(d.amount_halalas) }) };
     case 'payment_failed': return { icon: 'i-alert', danger: true, title: N.paymentFailed.title, body: fill(N.paymentFailed.body, { period: d.period || '' }) };
+    case 'message': return { icon: 'i-chat', title: fill(N.newMessage.title, { company: n.company_name }), body: A.messages.inAppBody };
     default: return null;
   }
 }
@@ -934,7 +1008,8 @@ async function viewNotifications() {
           content.append(listGroup({ header: label, rows: its.map(({ n, txt }) => {
             const kid = n.student_id ? childById(list, n.student_id) : null;
             const payKind = ['invoice_issued', 'payment_confirmed', 'payment_failed'].includes(n.kind);
-            const href = payKind ? (n.data?.invoice_id ? `#/parent/invoice/${n.data.invoice_id}` : '#/parent/payments')
+            const href = n.kind === 'message' ? '#/parent/messages'
+              : payKind ? (n.data?.invoice_id ? `#/parent/invoice/${n.data.invoice_id}` : '#/parent/payments')
               : kid ? (kid.trackable && n.kind !== 'dropped' ? `#/parent/track/${kid.id}` : `#/parent/child/${kid.id}`) : null;
             return listRow({
               href, iconName: txt.icon, iconTone: txt.danger ? 'danger' : 'soft', tall: true,
@@ -1002,8 +1077,12 @@ async function viewSettings() {
     if (ok) ctx.signOut();
   } });
 
+  const notify = await notificationsSection();
+
   clear(content).append(...[
     listGroup({ header: S.account, rows: [nameRow, phoneRow], footer: S.phoneChange }),
+    notify,
+    listGroup({ rows: [listRow({ href: '#/parent/messages', iconName: 'i-chat', title: A.messages.entry })] }),
     list.length ? listGroup({ header: S.children, rows: list.map((c) => listRow({ href: `#/parent/child/${c.id}`, title: c.full_name, subtitle: c.school_name })) }) : null,
     list.length ? listGroup({ header: A.settings.locationTitle, rows: locationRows, footer: A.settings.locationFooter }) : null,
     h('section', { class: 'list-group' }, h('h2', { class: 'list-group__header' }, S.appearance),
@@ -1015,6 +1094,60 @@ async function viewSettings() {
     listGroup({ rows: [signOut],
       footer: [fill(S.version, { v: APP_VERSION }), ctx.backend.mode === 'demo' ? A.demoNotice : null].filter(Boolean).join(' · ') }),
   ].filter(Boolean));
+
+  // «الإشعارات» on THIS device (ux.md §4.18, §4.8). iPhone Safari: install first, no permission prompt.
+  async function notificationsSection() {
+    const NT = A.notify;
+    const O = t.onboarding;
+    let state = 'unsupported';
+    try { state = await pushState(ctx.backend); } catch { /* treat as unsupported */ }
+    const help = listRow({ iconName: 'i-info', title: S.notificationsHelp, onclick: () => helpSheet(state) });
+    const rows = [];
+    if (state === 'ios-install') {
+      rows.push(listRow({ iconName: 'i-bell', title: `${S.notifications} · ${NT.thisDevice}`, value: S.notificationsOff, chevron: false }));
+      const steps = h('div', { class: 'stack stack--xs text-subhead', role: 'list' },
+        ...O.installStepsIos.map((x, i) => h('p', { role: 'listitem' }, `${i + 1}. ${x}`)));
+      return h('div', { class: 'stack stack--sm' },
+        h('section', { class: 'list-group' }, h('h2', { class: 'list-group__header' }, S.notifications),
+          h('div', { class: 'card stack stack--sm' },
+            h('p', { class: 'weight-semibold' }, O.installTitle), h('p', { class: 'text-subhead text-secondary' }, O.installBodyIos), steps)),
+        listGroup({ rows: [help], footer: S.safetyAlwaysOn }));
+    }
+    const input = h('input', { type: 'checkbox', role: 'switch', checked: state === 'on', id: 'push-switch',
+      disabled: ['unsupported', 'not-configured', 'denied'].includes(state) || !navigator.onLine });
+    input.addEventListener('change', async () => {
+      input.disabled = true;
+      try {
+        const next = input.checked ? await enablePush(ctx.backend) : await disablePush(ctx.backend);
+        input.checked = next === 'on';
+        if (next === 'on') toast(O.notifyOn);
+        else if (next === 'denied') toast(O.notifyDenied, { danger: true });
+        else if (!input.checked) toast(NT.turnedOff);
+        status.textContent = next === 'on' ? S.notificationsOn : S.notificationsOff;
+      } catch (ex) {
+        input.checked = !input.checked;
+        toast(ex?.code ? errorText(ex) : NT.failed, { danger: true });
+      } finally { input.disabled = !navigator.onLine; }
+    });
+    const status = h('span', { class: 'list-row__subtitle' }, state === 'on' ? S.notificationsOn : S.notificationsOff);
+    const row = h('label', { class: 'list-row', for: 'push-switch' },
+      h('span', { class: 'list-row__icon list-row__icon--soft' }, icon('i-bell')),
+      h('span', { class: 'list-row__body' }, h('span', { class: 'list-row__title' }, `${S.notifications} · ${NT.thisDevice}`), status),
+      h('span', { class: 'switch' }, input, h('span', { class: 'switch__track' })));
+    const why = { unsupported: NT.unsupported, 'not-configured': NT.notConfigured, denied: O.notifyDenied }[state];
+    return listGroup({ header: S.notifications, rows: [row, help], footer: [why, S.safetyAlwaysOn].filter(Boolean).join(' ') });
+  }
+
+  function helpSheet(state) {
+    const O = t.onboarding;
+    const sh = sheetDialog(S.notificationsHelp, { closeLabel: t.common.close });
+    const steps = state === 'ios-install' ? O.installStepsIos : A.notify.helpSteps;
+    sh.body.append(h('div', { class: 'stack' },
+      state === 'ios-install' ? h('p', {}, O.installBodyIos) : null,
+      h('div', { class: 'stack stack--sm', role: 'list' }, ...steps.map((x, i) => h('p', { role: 'listitem' }, `${i + 1}. ${x}`))),
+      h('p', { class: 'text-subhead text-secondary' }, S.safetyAlwaysOn)));
+    sh.open();
+  }
 
   function editNameSheet() {
     const sh = sheetDialog(A.settings.editName);
@@ -1269,6 +1402,7 @@ export async function routeParent(path) {
     case 'payments': return viewPayments(), true;
     case 'invoice': return viewInvoice(id), true;
     case 'settings': return viewSettings(), true;
+    case 'messages': return (id ? viewThread(id, parts[3] ? decodeURIComponent(parts[3]) : null) : viewMessages()), true;
     case 'privacy': return viewPrivacy(), true;
     case 'link': return viewLink(id || ''), true;
     default: location.hash = '#/parent'; return true;

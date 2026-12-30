@@ -5,4 +5,7 @@
 export default {
   SUPABASE_URL: 'https://YOUR-PROJECT-REF.supabase.co',
   SUPABASE_ANON_KEY: 'YOUR-PUBLIC-ANON-OR-PUBLISHABLE-KEY',
+  // Web Push: the VAPID PUBLIC key (starts with "B", 87 characters). Its private half is the
+  // VAPID_PRIVATE_KEY secret of the push-send edge function, never here. Leave as is to keep push off.
+  VAPID_PUBLIC_KEY: 'YOUR-VAPID-PUBLIC-KEY',
 };

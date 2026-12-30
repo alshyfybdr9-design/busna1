@@ -2,8 +2,11 @@
 // provides SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY to every edge function;
 // APP_URL / APP_ORIGIN are set with `supabase secrets set` (README). Each company's Tap key is read
 // from Vault through public.pay_tap_secret (service_role only), never from the environment.
+// push-send: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT; push-send and pay-reconcile: CRON_SECRET
+// (the same value as Vault 'cron_secret', which pg_cron sends). All set by the owner, never in the repo.
 import { RpcError, type Deps } from './handlers.ts';
 import { TAP_API_BASE } from './tap.ts';
+import type { PushDeps } from './push.ts';
 
 declare const Deno: { env: { get(name: string): string | undefined } };
 
@@ -41,6 +44,19 @@ export function depsFromEnv(): Deps {
     allowedOrigin: Deno.env.get('APP_ORIGIN') || new URL(appUrl).origin,
     serviceRpc: (fn, args) => rpc(url, service, service, fn, args),
     userRpc: (jwt, fn, args) => rpc(url, anon, jwt, fn, args),
+    cronSecret: Deno.env.get('CRON_SECRET') || undefined,
+    log: (event, data) => console.log(JSON.stringify({ event, ...(data || {}) })),
+  };
+}
+
+export function pushDepsFromEnv(): PushDeps {
+  const url = must('SUPABASE_URL');
+  const service = must('SUPABASE_SERVICE_ROLE_KEY');
+  return {
+    fetch: (input, init) => fetch(input, init),
+    serviceRpc: (fn, args) => rpc(url, service, service, fn, args),
+    vapid: { publicKey: must('VAPID_PUBLIC_KEY'), privateKey: must('VAPID_PRIVATE_KEY'), subject: must('VAPID_SUBJECT') },
+    cronSecret: must('CRON_SECRET'),
     log: (event, data) => console.log(JSON.stringify({ event, ...(data || {}) })),
   };
 }

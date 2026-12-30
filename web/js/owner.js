@@ -15,12 +15,13 @@ import {
 import { ApiError } from './supabase.js';
 import { qrSvg, drawQr } from './qr.js';
 import { invoiceStatus, money } from './pay.js';
+import { bubbleList, composer, CHAT_POLL_MS } from './chat.js';
 
 const O = t.owner;
 const A = t.added.owner;
 const OPAY = t.added.ownerPay;
 
-const TABS = ['overview', 'trips', 'students', 'routes', 'buses', 'staff', 'schools', 'payments', 'calendar', 'announcements', 'reports', 'settings'];
+const TABS = ['overview', 'trips', 'students', 'routes', 'buses', 'staff', 'schools', 'payments', 'calendar', 'announcements', 'chats', 'reports', 'settings'];
 const POLL_MS = 15_000;
 
 let ctx = null;
@@ -36,6 +37,8 @@ const S = {
   tripsRange: 'today',
   filters: { q: '', school: '', route: '', status: 'active' },
   pay: { period: null, status: '', q: '' },
+  chat: { filter: 'all' },
+  chatUnread: 0,
 };
 
 export function initOwner(c) { ctx = c; }
@@ -117,11 +120,22 @@ export async function routeOwner(path) {
 
 // -------------------------------------------------------------------- shell
 
+const chatCount = () => h('span', { class: 'toptabs__count', 'aria-label': fill(t.added.chats.unreadCount, { n: S.chatUnread }) }, String(Math.min(S.chatUnread, 99)));
+function paintChatCount(n) {
+  S.chatUnread = n;
+  const tab = document.querySelector('.toptabs__item[data-tab="chats"]');
+  if (!tab) return;
+  tab.querySelector('.toptabs__count')?.remove();
+  if (n > 0) tab.append(chatCount());
+}
+
 function shell(active) {
   const tabs = TABS.filter((k) => k !== 'settings' || isOwner()).map((k) => {
     const a = h('a', { class: 'toptabs__item', role: 'tab', 'aria-selected': String(k === active), href: `#/company/${k === 'overview' ? '' : k}`.replace(/\/$/, '') },
       O.tabs[k],
-      k === 'students' && S.pending ? h('span', { class: 'toptabs__count', 'aria-label': fill(A.pendingBadge, { n: S.pending }) }, String(S.pending)) : null);
+      k === 'students' && S.pending ? h('span', { class: 'toptabs__count', 'aria-label': fill(A.pendingBadge, { n: S.pending }) }, String(S.pending)) : null,
+      k === 'chats' && S.chatUnread ? chatCount() : null);
+    a.dataset.tab = k;
     return a;
   });
   const account = h('button', { class: 'topbar__btn', type: 'button', 'aria-label': A.account }, icon('i-user'));
@@ -315,13 +329,13 @@ function addDays(day, n) {
   return riyadhToday(d);
 }
 
-function startPolling(main, live, fn) {
+function startPolling(main, live, fn, ms = POLL_MS) {
   clearInterval(S.timer);
   S.timer = setInterval(async () => {
     if (!live()) { clearInterval(S.timer); return; }
     if (document.hidden || document.querySelector('dialog[open]')) return;
     try { await fn(); } catch { /* keep the last data; the next tick retries */ }
-  }, POLL_MS);
+  }, ms);
 }
 
 // ================================================================ overview
@@ -335,6 +349,7 @@ async function viewOverview(main, _id, live) {
     S.pending = o.follow_up.pending_students;
     setCompanyTitle();
     put(main, ...overviewContent(o));
+    api('owner_conversations', { p_company: S.company, p_filter: 'unread' }).then((l) => { if (live()) paintChatCount(l.unread_total); }).catch(() => {});
   };
   await draw();
   startPolling(main, live, draw);
@@ -1632,10 +1647,13 @@ async function invoiceSheet(id) {
   const kv = (label, value) => [h('dt', {}, label), h('dd', {}, value ?? '—')];
   const attempts = inv.payments.length
     ? h('ul', { class: 'stack stack--sm' }, ...inv.payments.map((p) => h('li', { class: 'stack stack--xs' },
-      h('div', { class: 'row' }, h('span', { class: 'grow' }, `${AP.payStatus[p.status] || p.status} · ${money(p.amount_halalas)}`),
+      h('div', { class: 'row' }, h('span', { class: 'grow' }, `${(p.status === 'refund_due' ? t.added.payRefund.statusRefundDue : AP.payStatus[p.status]) || p.status} · ${money(p.amount_halalas)}`),
         h('span', { class: 'text-footnote text-secondary' }, `${formatShortDate(p.created_at)} ${formatTime(p.created_at)}`)),
       h('span', { class: 'text-footnote text-secondary' }, [p.payer_name, p.tap_reference || p.tap_charge_id].filter(Boolean).join(' · ')),
-      p.needs_refund ? h('span', { class: 'text-footnote text-danger' }, AP.needsRefundNote) : null)))
+      p.needs_refund ? h('span', { class: 'text-footnote text-danger' }, AP.needsRefundNote) : null,
+      p.refunded_at ? h('span', { class: 'text-footnote text-secondary' }, fill(t.added.payRefund.refundedOn, { date: formatDate(p.refunded_at) })) : null,
+      p.needs_refund && isOwner()
+        ? button(t.added.payRefund.mark, { kind: 'plain', onclick: () => { sh.close(); paymentRefundSheet(inv, p); } }) : null)))
     : h('p', { class: 'text-secondary text-subhead' }, AP.attemptsEmpty);
   const actions = [];
   if (isOwner() && inv.status !== 'paid' && ['due', 'overdue', 'pending'].includes(inv.status)) {
@@ -1696,6 +1714,25 @@ function cancelInvoiceSheet(inv) {
   }, { submitLabel: AP.cancel, danger: true });
 }
 
+// A payment Tap captured that could not settle its invoice (refund_due): the owner refunds it in the
+// Tap dashboard, then records it here (security round 3, P4-2).
+function paymentRefundSheet(inv, p) {
+  const AP = OPAY;
+  formSheet(t.added.payRefund.title, (form) => {
+    const note = field(AP.refundNote, textarea('', { maxlength: 200 }), { hint: AP.refundHint });
+    form.append(h('p', { class: 'text-subhead text-secondary' },
+      [inv.student_name, inv.period, money(p.amount_halalas), p.payer_name].filter(Boolean).join(' · ')), note.el);
+    return async () => {
+      const why = clean(note.control.value);
+      if (why.length < 3) { note.setError(AP.reasonRequired); return false; }
+      await api('mark_payment_refunded', { p_payment: p.id, p_note: why });
+      toast(AP.refunded);
+      refresh();
+      return true;
+    };
+  }, { submitLabel: t.added.payRefund.mark });
+}
+
 function refundSheet(inv) {
   const AP = OPAY;
   formSheet(AP.refund, (form) => {
@@ -1710,6 +1747,123 @@ function refundSheet(inv) {
       return true;
     };
   }, { submitLabel: AP.refund });
+}
+
+// ================================================================ chats
+// «المحادثات» (ux.md §9.2): owner and staff read and answer; only the owner closes/reopens. Crew never
+// gets here (routeOwner is owner/staff only; the RPCs refuse everyone else). Polls every 10 s.
+
+async function viewChats(main, id, live) {
+  const CH = t.added.chats;
+  const wide = window.matchMedia('(min-width: 1024px)').matches;
+  const [list, conv] = await Promise.all([
+    api('owner_conversations', { p_company: S.company, p_filter: S.chat.filter }),
+    id ? api('owner_conversation', { p_conversation: id }) : null,
+  ]);
+  if (!live()) return;
+  setCompanyTitle();
+
+  const listPane = h('div', { class: 'stack stack--sm', 'data-chat': 'list' });
+  const paintList = (l) => {
+    paintChatCount(l.unread_total);
+    const rows = l.conversations.map((c) => {
+      const last = c.last_message;
+      const preview = last ? fill(last.side === 'company' ? CH.lastFromCompany : CH.lastFromGuardian, { text: last.body.split('\n')[0] }) : '';
+      const row = listRow({
+        href: `#/company/chats/${c.id}`, iconName: c.closed ? 'i-lock' : 'i-chat', iconTone: c.closed ? 'neutral' : 'soft', tall: true,
+        title: c.guardian_name, titleClass: c.unread ? 'weight-semibold' : '',
+        subtitle: [c.children.length ? fill(CH.children, { names: joinNames(c.children) }) : null, preview].filter(Boolean).join(' · '),
+        value: c.unread ? h('span', { class: 'badge', 'aria-label': fill(CH.unreadCount, { n: c.unread }) }, String(Math.min(c.unread, 99)))
+          : h('time', { datetime: c.last_message_at, class: 'text-footnote' }, formatShortDate(c.last_message_at)),
+      });
+      if (c.id === id) row.setAttribute('aria-current', 'true');
+      return row;
+    });
+    put(listPane,
+      segmented('chat-filter', CH.filterLabel, [
+        { value: 'all', label: CH.all }, { value: 'unread', label: CH.unread }, { value: 'closed', label: CH.closed },
+      ], S.chat.filter, (v) => { S.chat.filter = v; refresh(); }),
+      rows.length ? listGroup({ rows }) : emptyState({ iconName: 'i-chat', title: S.chat.filter === 'all' ? O.chats.empty : CH.emptyFiltered }));
+  };
+  paintList(list);
+
+  let threadPane = null;
+  if (conv) {
+    let messages = conv.messages;
+    let closed = conv.closed;
+    const listEl = h('div', {}, bubbleList(messages));
+    const banner = h('div', { class: 'banner banner--warning', role: 'status', hidden: !closed }, icon('i-lock'),
+      h('div', { class: 'banner__body' }, h('p', { class: 'banner__text' }, CH.closedBanner)));
+    const box = composer({
+      placeholder: CH.replyPlaceholder,
+      onSend: async (text) => {
+        const m = await api('send_company_message', { p_conversation: conv.id, p_body: text });
+        messages = [...messages, m];
+        put(listEl, bubbleList(messages));
+        listEl.lastElementChild?.lastElementChild?.scrollIntoView({ block: 'nearest' });
+      },
+    });
+    const toggle = isOwner()
+      ? button(closed ? CH.reopen : CH.close, { kind: closed ? 'secondary' : 'danger-plain', iconName: closed ? 'i-chat' : 'i-lock', onclick: async (e) => {
+        const btn = e.currentTarget;
+        if (!closed && !(await confirmDialog({ title: CH.closeConfirmTitle, text: CH.closeConfirmBody, confirm: CH.close, danger: true }))) return;
+        await act(btn, async () => {
+          await api('set_conversation_closed', { p_conversation: conv.id, p_closed: !closed });
+          toast(closed ? CH.reopened : CH.closedDone);
+          refresh();
+        });
+      } })
+      : null;
+    const call = conv.guardian_phone
+      ? button(CH.callGuardian, { kind: 'plain', iconName: 'i-phone', href: `tel:${conv.guardian_phone}` }) : null;
+    threadPane = h('section', { class: 'card stack stack--md', 'aria-labelledby': 'chat-title', 'data-chat': 'thread' },
+      h('div', { class: 'stack stack--sm' },
+        h('div', {},
+          h('h3', { class: 'card__title', id: 'chat-title' }, conv.guardian_name),
+          conv.children.length ? h('p', { class: 'card__subtitle' }, fill(CH.children, { names: joinNames(conv.children.map((c) => c.name)) })) : null),
+        call || toggle ? h('div', { class: 'cluster' }, call, toggle) : null),
+      banner, listEl, box.el,
+      !isOwner() ? h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-lock'), h('span', {}, CH.ownerOnlyClose)) : null);
+    const reread = async () => {
+      await api('mark_conversation_read', { p_conversation: conv.id });
+      const l = await api('owner_conversations', { p_company: S.company, p_filter: S.chat.filter });
+      if (live()) paintList(l);
+    };
+    if (messages.some((m) => !m.mine && !m.read)) reread().catch(() => {});
+
+    startPolling(main, live, async () => {
+      const [l, c] = await Promise.all([
+        api('owner_conversations', { p_company: S.company, p_filter: S.chat.filter }),
+        api('owner_conversation', { p_conversation: conv.id }),
+      ]);
+      if (!live()) return;
+      paintList(l);
+      closed = c.closed;
+      banner.hidden = !closed;
+      if (c.messages.length !== messages.length || c.messages.some((m, i) => m.id !== messages[i]?.id)) {
+        messages = c.messages;
+        put(listEl, bubbleList(messages));
+        if (messages.some((m) => !m.mine && !m.read)) await reread();
+      }
+    }, CHAT_POLL_MS);
+  } else {
+    startPolling(main, live, async () => {
+      const l = await api('owner_conversations', { p_company: S.company, p_filter: S.chat.filter });
+      if (live()) paintList(l);
+    }, CHAT_POLL_MS);
+  }
+
+  const head = pageHead(O.chats.title, list.unread_total ? fill(CH.unreadCount, { n: list.unread_total }) : null);
+  if (wide) {
+    // thread first (wide column), list beside it
+    put(main, head, h('div', { class: 'split' },
+      threadPane || h('div', { class: 'card' }, emptyState({ iconName: 'i-chat', title: CH.select })),
+      listPane));
+  } else if (threadPane) {
+    put(main, h('a', { class: 'btn btn--plain btn--sm', href: '#/company/chats' }, icon('i-chevron-forward'), h('span', {}, CH.back)), threadPane);
+  } else {
+    put(main, head, listPane);
+  }
 }
 
 // ================================================================ calendar
@@ -1961,6 +2115,7 @@ const VIEWS = {
   payments: viewPayments,
   calendar: viewCalendar,
   announcements: viewAnnouncements,
+  chats: viewChats,
   reports: viewReports,
   settings: viewSettings,
 };

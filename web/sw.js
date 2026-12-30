@@ -3,7 +3,7 @@
 // cross-origin requests and non-GET requests are not touched at all (docs/security.md R-92).
 // Strategy: network first (always fresh when online), cached shell when offline.
 
-const VERSION = 'busna-shell-v5';
+const VERSION = 'busna-shell-v6';
 
 const SHELL = [
   './',
@@ -25,6 +25,8 @@ const SHELL = [
   'js/owner.js',
   'js/qr.js',
   'js/pay.js',
+  'js/chat.js',
+  'js/push.js',
   'vendor/supabase.js',
   'vendor/leaflet/leaflet.js',
   'vendor/leaflet/leaflet.css',
@@ -70,7 +72,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;          // Supabase, tiles, Tap: never
   const path = relativePath(url);
   if (path === null || !CACHEABLE.test(path)) return;
-  if (path === 'js/demo.js' || path === 'js/demo-owner.js') return; // dev-only, never stored
+  if (/^js\/demo[\w-]*\.js$/.test(path)) return;           // dev-only, never stored
 
   event.respondWith((async () => {
     const cache = await caches.open(VERSION);
@@ -89,3 +91,44 @@ self.addEventListener('fetch', (event) => {
     }
   })());
 });
+
+// ---------------------------------------------------------------- Web Push
+// Payload from push-send: { title, body, url, tag }. Minimal by design (R-44): the child's first name
+// at most, never medical data. Only an in-app hash link is opened (same origin, never another site).
+function safeHash(url) {
+  return typeof url === 'string' && /^#\/[\w\/-]{0,200}$/.test(url) ? url : '#/home';
+}
+
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = {}; }
+  const title = typeof data.title === 'string' && data.title ? data.title.slice(0, 120) : 'باصنا';
+  const body = typeof data.body === 'string' ? data.body.slice(0, 240) : '';
+  event.waitUntil(self.registration.showNotification(title, {
+    body,
+    tag: typeof data.tag === 'string' ? data.tag.slice(0, 100) : undefined,
+    icon: 'assets/icon-192.png',
+    badge: 'assets/icon-192.png',
+    lang: 'ar',
+    dir: 'rtl',
+    data: { url: safeHash(data.url) },
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL('index.html' + safeHash(event.notification.data && event.notification.data.url), self.registration.scope).href;
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) {
+      if (new URL(w.url).origin !== self.location.origin) continue;
+      await w.focus();
+      if ('navigate' in w) { try { await w.navigate(target); } catch { /* not controlled yet */ } }
+      return;
+    }
+    await self.clients.openWindow(target);
+  })());
+});
+
+// The browser replaced the subscription (key rotation, expiry): nothing to do here; the app saves the
+// new one the next time it opens (push.js syncs on start).

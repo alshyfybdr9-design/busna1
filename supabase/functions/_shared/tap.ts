@@ -24,6 +24,7 @@ export type TapCharge = {
   reference?: { transaction?: string; order?: string; payment?: string; gateway?: string };
   transaction?: { url?: string; created?: string | number };
   receipt?: { id?: string };
+  live_mode?: boolean;
 };
 
 export type ChargeContext = {
@@ -35,6 +36,8 @@ export type ChargeContext = {
   status: string;
   tap_charge_id: string | null;
   invoice_no: number;
+  invoice_amount_halalas?: number;   // the invoice's CURRENT amount (P4-1)
+  live_mode?: boolean;               // the company's expected Tap mode (P4-6)
   payer_name: string;
   payer_phone: string | null;
 };
@@ -157,6 +160,7 @@ export function chargeMatches(charge: TapCharge, ctx: ChargeContext): string | n
   if (amount !== ctx.amount_halalas) return 'amount';
   const m = charge.metadata || {};
   if (m.payment_id !== ctx.payment_id || m.invoice_id !== ctx.invoice_id || m.company_id !== ctx.company_id) return 'metadata';
+  if (typeof charge.live_mode === 'boolean' && typeof ctx.live_mode === 'boolean' && charge.live_mode !== ctx.live_mode) return 'live_mode';
   return null;
 }
 
@@ -172,6 +176,8 @@ export function confirmArgs(paymentId: string, fetched: TapCharge) {
     p_currency: String(fetched.currency || ''),
     p_metadata: fetched.metadata || {},
     p_reference: fetched.reference?.payment || fetched.receipt?.id || null,
+    // P4-6: the database refuses a charge of the other mode (test vs live)
+    p_live_mode: typeof fetched.live_mode === 'boolean' ? fetched.live_mode : null,
   };
 }
 

@@ -159,9 +159,25 @@ values ('a0000000-0000-4000-8000-000000000001', 'ad000000-0000-4000-8000-0000000
 update public.fee_invoices set status = 'paid', paid_at = now() - interval '25 days'
  where id = 'ad000000-0000-4000-8000-000000000001';
 
+-- Local companies take Tap TEST charges (production companies default to live mode, P4-6).
+update public.companies set tap_live_mode = false
+ where id in ('a0000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000001');
+
 -- Each company's own Tap key lives in Vault as tap_secret_<company_id>. LOCAL FAKE values only: the
 -- local tests talk to a mock Tap server, never to Tap.
 insert into vault.secrets(name, secret, description) values
   ('tap_secret_a0000000-0000-4000-8000-000000000001', 'local-fake-tap-key-company-a', 'LOCAL DEV ONLY, not a Tap key'),
   ('tap_secret_b0000000-0000-4000-8000-000000000001', 'local-fake-tap-key-company-b', 'LOCAL DEV ONLY, not a Tap key')
 on conflict (name) do nothing;
+
+-- Stage 5: one conversation (أبو سارة ↔ company A). The last company message is unread.
+insert into public.conversations(id, company_id, guardian_id, last_message_at) values
+  ('ae000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'a6000000-0000-4000-8000-000000000001',
+   now() - interval '50 minutes');
+insert into public.messages(company_id, conversation_id, sender_user_id, sender_side, body, student_id, created_at, read_at) values
+  ('a0000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'a4000000-0000-4000-8000-000000000001', 'parent',
+   'السلام عليكم، عمر عنده موعد بكرة، بنوصله الصبح بنفسنا.', 'a5000000-0000-4000-8000-000000000002',
+   now() - interval '2 hours', now() - interval '1 hour'),
+  ('a0000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000001', 'company',
+   'وعليكم السلام، تمام. سجّل غياب الصباح من التطبيق عشان السائق ما ينتظر.', null,
+   now() - interval '50 minutes', null);

@@ -153,8 +153,32 @@ test('R-85 crew cache of earlier days (roster with children, stops, guardian pho
 
 test('R-92 service worker never stores demo data or the demo backends', { skip: !fs.existsSync(sw) && 'no sw.js' }, () => {
   const s = fs.readFileSync(sw, 'utf8');
-  assert.match(s, /js\/demo\.js/);
-  assert.match(s, /js\/demo-owner\.js/);
+  // every dev-only demo backend (js/demo*.js), including ones added later such as demo-pay.js
+  const demos = fs.readdirSync(path.join(ROOT, 'js')).filter((f) => /^demo.*\.js$/.test(f));
+  const generic = /startsWith\(\s*['"]js\/demo/.test(s) || /js\\\/demo[^'"]*\\\.js|\^js\\\/demo/.test(s);
+  const missing = demos.filter((f) => !generic && !s.includes(`'js/${f}'`));
+  assert.deepEqual(missing, [], `sw.js may store these demo files: ${missing.join(', ')}`);
   const shell = s.match(/const SHELL = \[([\s\S]*?)\];/)?.[1] || '';
   assert.doesNotMatch(shell, /demo/);
+});
+
+test('R-75 pay.js leaves the app only for https Tap pages (demo page only in demo mode); nothing else navigates away', { skip: !src('js/pay.js') && 'pay.js not written' }, () => {
+  const s = src('js/pay.js');
+  const m = s.match(/function payUrlAllowed\(url\) \{[\s\S]*?\n\}/);
+  assert.ok(m, 'payUrlAllowed not found');
+  const make = (demo) => new Function('ctx', 'location', `${m[0]}; return payUrlAllowed;`)( // test-only evaluation of the app's own check
+    { demo: () => demo }, { href: 'https://app.busna.test/#/parent', origin: 'https://app.busna.test' });
+  const prod = make(false);
+  for (const u of ['https://checkout.tap.company/v2/chg_1', 'https://tap.company/x']) assert.equal(prod(u), true, u);
+  for (const u of ['http://checkout.tap.company/x', 'https://tap.company.evil.test/x', 'https://evil.test/?u=tap.company',
+    'javascript:alert(1)', '//evil.test', 'https://app.busna.test/#/pay/demo-tap?pid=1', 'data:text/html,x']) assert.equal(prod(u), false, u);
+  assert.equal(make(true)('https://app.busna.test/#/pay/demo-tap?pid=1'), true);
+  // the only full-page navigation in the app is the checked Tap URL
+  const navs = [];
+  for (const f of js) {
+    const body = fs.readFileSync(f, 'utf8');
+    for (const x of body.matchAll(/location\.(assign|replace)\(([^)]*)\)|window\.open\(|location\.href\s*=/g)) navs.push(`${rel(f)}: ${x[0]}`);
+  }
+  assert.deepEqual(navs.filter((n) => !/demo/.test(n)), ['web/js/pay.js: location.assign(r.url)']);
+  assert.match(s, /if \(!r\?\.url \|\| !payUrlAllowed\(r\.url\)\) throw[\s\S]{0,40}location\.assign\(r\.url\)/);
 });

@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { withDb, IDS } from './helpers.mjs';
-import { handlePayCreate, handleWebhook, handlePayStatus, RpcError } from '../../supabase/functions/_shared/handlers.ts';
+import { handlePayCreate, handleWebhook, handlePayStatus, handlePayReconcile, RpcError } from '../../supabase/functions/_shared/handlers.ts';
 import { webhookHashInput, hmacSha256Hex, safeEqualHex, toHalalas, tapAmount, isTapPayUrl, chargeRequest }
   from '../../supabase/functions/_shared/tap.ts';
 
@@ -43,15 +43,18 @@ before(async () => {
 after(() => server.close());
 
 function depsFor(db) {
-  const wrap = (p) => p.catch((e) => { throw new RpcError(e.code === 'P0001' ? e.message : e.code === '42501' ? 'forbidden' : 'server'); });
+  // one database connection: run the calls one at a time (like separate PostgREST requests would)
+  let chain = Promise.resolve();
+  const serial = (f) => { const job = chain.then(f); chain = job.catch(() => {}); return job; };
+  const wrap = (f) => serial(f).catch((e) => { throw new RpcError(e.code === 'P0001' ? e.message : e.code === '42501' ? 'forbidden' : 'server'); });
   return {
     fetch: (url, init) => (tap.down ? Promise.reject(new Error('down')) : fetch(url, init)),
     tapBase,
     appUrl: 'https://app.example.test',
     webhookUrl: 'https://project.example.test/functions/v1/pay-webhook',
     allowedOrigin: 'https://app.example.test',
-    serviceRpc: (fn, args) => wrap(db.service(fn, args)),
-    userRpc: (jwt, fn, args) => wrap(db.rpc(jwt, fn, args)),   // the "JWT" here is the user id
+    serviceRpc: (fn, args) => wrap(() => db.service(fn, args)),
+    userRpc: (jwt, fn, args) => wrap(() => db.rpc(jwt, fn, args)),   // the "JWT" here is the user id
     log: () => {},
   };
 }
@@ -200,8 +203,14 @@ test('pay-status: owner of the payment only; settles from Tap when the webhook i
   assert.deepEqual([st0.status, st0.body.status], [200, 'pending']);
   assert.deepEqual(await call(handlePayStatus, post({ payment_id: p.id }, { jwt: IDS.parentA2 }), deps), { status: 404, body: { error: 'not_found' } });
 
-  // the card is declined; the parent comes back before the webhook
+  // P4-5: asking again at once does not reach Tap (at most every 10 s per payment)
   tap.charges.get(p.tap_charge_id).status = 'DECLINED';
+  const before = tap.calls.length;
+  assert.equal((await call(handlePayStatus, post({ payment_id: p.id }, { jwt: IDS.parentA1 }), deps)).body.status, 'pending');
+  assert.equal(tap.calls.length, before);
+  const tenSeconds = () => db.admin(`delete from app.rate_limits where key like 'pay_refetch:%'`);
+  // the card is declined; the parent comes back (10 s later) before the webhook
+  await tenSeconds();
   const st1 = await call(handlePayStatus, post({ payment_id: p.id }, { jwt: IDS.parentA1 }), deps);
   assert.deepEqual([st1.body.status, st1.body.invoice_status], ['failed', 'due']);
   // «حاول مرة ثانية»: a new payment and a new Tap page
@@ -211,6 +220,7 @@ test('pay-status: owner of the payment only; settles from Tap when the webhook i
   assert.equal(rows.length, 2);
   const p2 = rows.find((x) => x.status === 'pending');
   tap.charges.get(p2.tap_charge_id).status = 'CAPTURED';
+  await tenSeconds();
   const st2 = await call(handlePayStatus, post({ payment_id: p2.id }, { jwt: IDS.parentA1 }), deps);
   assert.deepEqual([st2.body.status, st2.body.invoice_status], ['captured', 'paid']);
   assert.ok(st2.body.reference);
@@ -222,4 +232,91 @@ test('pay-status: owner of the payment only; settles from Tap when the webhook i
   // pay again on the paid invoice
   assert.deepEqual(await call(handlePayCreate, post({ invoice_id: IDS.invOmarJan }, { jwt: IDS.parentA1 }), deps),
     { status: 409, body: { error: 'invoice_not_payable' } });
+}));
+
+// ------------------------------------------------------------------ round 3 (docs/security.md P4-x)
+test('P4-1/P4-3: concurrent pay-create gives one page; after a discount Tap is opened for the NEW amount', () => withDb(async (db) => {
+  const deps = depsFor(db);
+  const [a, b] = await Promise.all([
+    call(handlePayCreate, post({ invoice_id: IDS.invOmarJan }, { jwt: IDS.parentA1 }), deps),
+    call(handlePayCreate, post({ invoice_id: IDS.invOmarJan }, { jwt: IDS.parentA1 }), deps),
+  ]);
+  assert.deepEqual([a.status, b.status], [200, 200]);
+  assert.equal(a.body.url, b.body.url, 'two Tap pages for one payment');
+  const rows = await payRow(db, IDS.invOmarJan);
+  assert.equal(rows.length, 1);
+  // the parent leaves; 40 min later the owner gives a discount; the next tap opens 300 SAR, never 350
+  await db.admin(`update public.payments set updated_at = now() - interval '40 minutes', created_at = now() - interval '40 minutes' where invoice_id = $1`, [IDS.invOmarJan]);
+  await db.rpc(IDS.ownerA, 'discount_invoice', { p_invoice: IDS.invOmarJan, p_discount_halalas: 5000, p_reason: 'خصم الإخوان' });
+  const c = await call(handlePayCreate, post({ invoice_id: IDS.invOmarJan }, { jwt: IDS.parentA1 }), deps);
+  assert.equal(c.status, 200);
+  assert.equal(tap.charges.get(c.body.url.split('/').pop()).amount, 300);
+  // the old page is paid after all (350): kept as refund_due, the invoice stays due, nobody is blocked
+  const old = rows[0];
+  tap.charges.get(old.tap_charge_id).status = 'CAPTURED';
+  const sweep = { ...deps, cronSecret: 'local-test-cron-secret' };
+  const r = await call(handlePayReconcile, post({}, { jwt: 'local-test-cron-secret' }), sweep);
+  assert.equal(r.status, 200);
+  assert.ok(r.body.checked >= 1 && r.body.changed >= 1, JSON.stringify(r.body));
+  const after = await payRow(db, IDS.invOmarJan);
+  assert.equal(after.find((x) => x.id === old.id).status, 'refund_due');
+  assert.equal(await invStatus(db, IDS.invOmarJan), 'due');
+  assert.equal((await db.rpc(IDS.ownerA, 'owner_invoice', { p_invoice: IDS.invOmarJan })).needs_refund, true);
+}));
+
+test('P4-4/P4-7: reconcile needs the cron secret; expires payments that never reached Tap; settles lost captures', () => withDb(async (db) => {
+  const deps = { ...depsFor(db), cronSecret: 'local-test-cron-secret' };
+  for (const auth of [null, 'wrong', 'local-test-cron-secre']) {
+    assert.equal((await call(handlePayReconcile, post({}, { jwt: auth }), deps)).status, 401);
+  }
+  assert.equal((await call(handlePayReconcile, post({}, { jwt: 'x' }), { ...deps, cronSecret: undefined })).status, 401);
+  // a payment that never got a charge (app closed): after 10 min it no longer blocks the co-guardian ...
+  const p1 = await db.rpc(IDS.parentA1, 'create_payment', { p_invoice: IDS.invSaraJan });
+  await db.admin(`insert into public.student_guardians(company_id, student_id, guardian_id, relation)
+                  select $1, $2, g.id, 'mother' from public.guardians g where g.user_id = $3`, [IDS.companyA, IDS.sara, IDS.parentA2]);
+  await assert.rejects(db.rpc(IDS.parentA2, 'create_payment', { p_invoice: IDS.invSaraJan }), (e) => /payment_pending/.test(e.message));
+  await db.admin(`update public.payments set created_at = now() - interval '31 minutes' where id = $1`, [p1]);
+  const mom = await db.rpc(IDS.parentA2, 'create_payment', { p_invoice: IDS.invSaraJan });
+  assert.notEqual(mom, p1);
+  // ... and the sweep expires it (audited)
+  const page = await call(handlePayCreate, post({ invoice_id: IDS.invOmarJan }, { jwt: IDS.parentA1 }), deps);
+  const lost = (await payRow(db, IDS.invOmarJan))[0];
+  tap.charges.get(lost.tap_charge_id).status = 'CAPTURED';   // paid, but the webhook never came
+  await db.admin(`update public.payments set updated_at = now() - interval '6 minutes' where id = $1`, [lost.id]);
+  const r = await call(handlePayReconcile, post({}, { jwt: 'local-test-cron-secret' }), deps);
+  assert.deepEqual([r.body.expired, r.body.checked, r.body.changed], [1, 1, 1]);
+  assert.equal((await db.admin(`select status from public.payments where id = $1`, [p1]))[0].status, 'canceled');
+  assert.equal((await db.admin(`select count(*)::int n from public.audit_log where action = 'payment.expired' and entity_id = $1`, [p1]))[0].n, 1);
+  assert.equal(await invStatus(db, IDS.invOmarJan), 'paid');
+  assert.ok(page.body.url);
+  // nothing left: a second sweep checks nothing (each payment at most every 10 min)
+  const again = await call(handlePayReconcile, post({}, { jwt: 'local-test-cron-secret' }), deps);
+  assert.deepEqual([again.body.expired, again.body.checked], [0, 0]);
+  // clients cannot run the sweep or claim a payment
+  for (const fn of ['pay_due_rechecks', 'pay_claim_charge']) {
+    await assert.rejects(db.rpc(IDS.parentA1, fn, fn === 'pay_claim_charge' ? { p_payment: mom } : {}), (e) => e.code === '42501');
+  }
+}));
+
+test('P4-6: a charge of the other Tap mode is refused; a key of the other mode is not used', () => withDb(async (db) => {
+  const deps = depsFor(db);
+  const page = await call(handlePayCreate, post({ invoice_id: IDS.invOmarJan }, { jwt: IDS.parentA1 }), deps);
+  const [p] = await payRow(db, IDS.invOmarJan);
+  const ch = tap.charges.get(p.tap_charge_id);
+  Object.assign(ch, { status: 'CAPTURED', live_mode: true });     // the seed company takes TEST charges
+  const st = await call(handlePayStatus, post({ payment_id: p.id }, { jwt: IDS.parentA1 }), deps);
+  assert.equal(st.body.status, 'pending');
+  assert.equal(await invStatus(db, IDS.invOmarJan), 'due');
+  assert.equal((await db.admin(`select count(*)::int n from public.audit_log where action = 'payment.mismatch' and entity_id = $1`, [p.id]))[0].n, 1);
+  ch.live_mode = false;
+  await db.admin(`delete from app.rate_limits where key like 'pay_refetch:%'`);
+  assert.equal((await call(handlePayStatus, post({ payment_id: p.id }, { jwt: IDS.parentA1 }), deps)).body.status, 'captured');
+  assert.ok(page.body.url);
+  // a live company with a test key: pay_unavailable, and Tap is never called
+  await db.admin(`update public.companies set tap_live_mode = true where id = $1`, [IDS.companyA]);
+  await db.admin(`update vault.secrets set secret = 'sk_test_localfakeonly' where name = $1`, [`tap_secret_${IDS.companyA}`]);
+  const n = tap.calls.length;
+  assert.deepEqual(await call(handlePayCreate, post({ invoice_id: IDS.invSaraJan }, { jwt: IDS.parentA1 }), deps),
+    { status: 503, body: { error: 'pay_unavailable' } });
+  assert.equal(tap.calls.length, n);
 }));
