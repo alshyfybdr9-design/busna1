@@ -1,5 +1,5 @@
 // Stage 7 UX review (supabase/migrations/20261231000800_stage7_ux.sql): crew correction after the undo
-// window, P-05 data requests, platform support contact, §4.6 parent child request.
+// window, P-05 data requests, platform support contact. (§4.6 child requests were dropped in stage 8.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -115,45 +115,6 @@ test('platform support contact: everyone signed in reads it, only the platform a
   });
 });
 
-test('§4.6 child request: pending child for the parent, owner sees the request, approve tells the parent', async () => {
-  await withDb(async (db) => {
-    const cos = await db.rpc(IDS.parentA1, 'request_companies', { p_q: 'الشمال' });
-    assert.deepEqual(cos.map((c) => c.id), [IDS.companyB]);
-    assert.deepEqual(Object.keys(cos[0]).sort(), ['city', 'id', 'name']);
-    await assert.rejects(db.rpc(IDS.parentA1, 'request_child', { p_company: IDS.companyA, p_full_name: 'س', p_school_name: 'مدرسة',
-      p_district: null, p_note: null, p_relation: 'father' }), pgError('invalid_input'));
-    const r = await db.rpc(IDS.parentA1, 'request_child', { p_company: IDS.companyA, p_full_name: 'خالد التجريبي', p_school_name: 'مدرسة الربيع',
-      p_district: 'الورود', p_note: 'يحتاج الباص الصباحي', p_relation: 'father' });
-    // P7-1: a request is not a link: no child card, no tracking, only the pending request
-    assert.ok(!(await db.rpc(IDS.parentA1, 'my_children')).some((k) => k.id === r.student_id));
-    assert.deepEqual((await db.rpc(IDS.parentA1, 'my_child_requests')).map((x) => [x.full_name, x.company_name]), [['خالد التجريبي', 'نقل الواحة (تجريبي)']]);
-    await assert.rejects(db.rpc(IDS.parentA1, 'track_child', { p_student: r.student_id }), NF);
-    const reqs = await db.rpc(IDS.ownerA, 'owner_student_requests', { p_company: IDS.companyA });
-    assert.deepEqual(reqs.map((x) => [x.full_name, x.school_name, x.guardian_name]), [['خالد التجريبي', 'مدرسة الربيع', 'أبو سارة']]);
-    await assert.rejects(db.rpc(IDS.ownerB, 'owner_student_requests', { p_company: IDS.companyA }), NF);
-    await assert.rejects(db.rpc(IDS.ownerB, 'reject_student_request', { p_student: r.student_id, p_reason: null }), NF);
-    await db.rpc(IDS.ownerA, 'approve_student', { p_student: r.student_id });
-    assert.equal((await db.admin(`select status from public.students where id = $1`, [r.student_id]))[0].status, 'active');
-    assert.equal((await db.admin(`select count(*)::int n from public.notifications where kind = 'child_added' and user_id = $1`, [IDS.parentA1]))[0].n, 1);
-    assert.equal((await db.rpc(IDS.parentA1, 'my_children')).find((k) => k.id === r.student_id).relation, 'father');
-    assert.deepEqual(await db.rpc(IDS.parentA1, 'my_child_requests'), []);
-  });
-});
-
-test('P7-1 a stranger with a pending request reads no announcements and cannot message the company', async () => {
-  await withDb(async (db) => {
-    const u = uid();
-    await db.admin(`insert into auth.users(id, phone, phone_confirmed_at) values ($1, '966500000779', now())`, [u]);
-    await db.admin(`insert into public.profiles(user_id, full_name) values ($1, 'غريب')`, [u]);
-    await db.admin(`insert into public.user_consents(user_id, purpose, policy_version) values ($1, 'transport', 'v1')`, [u]);
-    await db.rpc(u, 'request_child', { p_company: IDS.companyA, p_full_name: 'طفل غريب', p_school_name: 'مدرسة', p_district: null, p_note: null, p_relation: 'father' });
-    assert.equal((await db.as(u, `select count(*)::int n from public.announcements`))[0].n, 0);
-    assert.equal((await db.as(u, `select count(*)::int n from public.companies`))[0].n, 0);
-    await assert.rejects(db.rpc(u, 'send_message', { p_company: IDS.companyA, p_body: 'مرحبا' }), NF);
-    assert.equal((await db.admin(`select count(*)::int n from public.guardians where user_id = $1`, [u]))[0].n, 0);
-  });
-});
-
 test('P7-4 deletion also retires the receivers that parent added; P7-5 an empty contact field clears it', async () => {
   await withDb(async (db) => {
     await db.rpc(IDS.parentA2, 'add_authorized_receiver', { p_student: IDS.lina, p_full_name: 'عمة لينا', p_relation: 'عمة', p_phone: '0500000666' });
@@ -169,18 +130,3 @@ test('P7-4 deletion also retires the receivers that parent added; P7-5 an empty 
   });
 });
 
-test('§4.6 reject removes the pending child and tells the parent; the parent can cancel a pending request', async () => {
-  await withDb(async (db) => {
-    const a = await db.rpc(IDS.parentA2, 'request_child', { p_company: IDS.companyA, p_full_name: 'ريان', p_school_name: 'مدرسة',
-      p_district: null, p_note: null, p_relation: 'mother' });
-    await db.rpc(IDS.ownerA, 'reject_student_request', { p_student: a.student_id, p_reason: 'خارج المسارات' });
-    assert.equal((await db.admin(`select count(*)::int n from public.students where id = $1`, [a.student_id]))[0].n, 0);
-    const n = await db.admin(`select data->>'name' nm from public.notifications where kind = 'request_rejected' and user_id = $1`, [IDS.parentA2]);
-    assert.deepEqual(n.map((x) => x.nm), ['ريان']);
-    const b = await db.rpc(IDS.parentA2, 'request_child', { p_company: IDS.companyA, p_full_name: 'ريان', p_school_name: 'مدرسة',
-      p_district: null, p_note: null, p_relation: 'mother' });
-    await assert.rejects(db.rpc(IDS.parentA1, 'cancel_child_request', { p_student: b.student_id }), NF);
-    await db.rpc(IDS.parentA2, 'cancel_child_request', { p_student: b.student_id });
-    assert.equal((await db.admin(`select count(*)::int n from public.students where id = $1`, [b.student_id]))[0].n, 0);
-  });
-});

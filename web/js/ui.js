@@ -135,6 +135,11 @@ export function errorText(err) {
     case 'name_taken': return A.nameTaken;
     case 'invalid_plan': return A.invalidPlan;
     case 'invoice_open': return A.invoiceOpen;
+    case 'student_cap': return t.added.studentCap.full;
+    case 'cap_below_usage': return t.added.studentCap.belowUsage;
+    case 'plan_not_available': return t.added.childSub.planGone;
+    case 'invoice_not_payable':
+    case 'payment_pending': return t.added.childSub.pending;
     default: return t.errors.generic;
   }
 }

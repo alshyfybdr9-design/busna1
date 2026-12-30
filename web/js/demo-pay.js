@@ -48,8 +48,20 @@ export function buildParentPay(company) {
         { subtotal_halalas: 35000, discount_halalas: 5000, discount_reason: 'خصم الأخ الثاني', amount_halalas: 30000 }),
     ],
     payments: [],
+    // stage 8: per-child subscription (paid_until) and the packages parents choose from
+    subs: { 'demo-sara': addDays(today, 20), 'demo-omar': addDays(today, -3) },
+    plans: [
+      { id: 'demo-plan-m', name: 'رسوم النقل الشهرية', period: 'month', amount_halalas: 35000 },
+      { id: 'demo-plan-t', name: 'باقة الفصل الدراسي', period: 'term', amount_halalas: 95000 },
+    ],
   };
 }
+
+const addMonths = (day, m) => {
+  const d = new Date(`${day}T12:00:00+03:00`);
+  d.setUTCMonth(d.getUTCMonth() + m);
+  return riyadhDay(d);
+};
 
 /** rpcs + edge functions for the parent. notify(kind, data, student) adds to the demo notifications. */
 export function parentPayRpcs({ P, fail, notify }) {
@@ -70,6 +82,13 @@ export function parentPayRpcs({ P, fail, notify }) {
     if (p.status === 'captured') {
       Object.assign(i, { status: 'paid', paid_at: iso(0), reference: `DEMO-${Math.floor(1000 + Math.random() * 8999)}` });
       p.reference = i.reference;
+      if (i.sub_months) {
+        const w = P();
+        w.subs ||= {};
+        const today = riyadhDay();
+        const from = w.subs[i.student_id] && w.subs[i.student_id] > today ? w.subs[i.student_id] : today;
+        w.subs[i.student_id] = addMonths(from, i.sub_months);
+      }
       notify('payment_confirmed', { invoice_id: i.id, period: i.period, amount_halalas: i.amount_halalas }, i.student_id);
     } else if (p.status === 'failed') {
       notify('payment_failed', { invoice_id: i.id, period: i.period }, i.student_id);
@@ -77,7 +96,7 @@ export function parentPayRpcs({ P, fail, notify }) {
   };
   const payJson = (p) => {
     const i = invOf(p.invoice_id);
-    return { payment_id: p.id, invoice_id: i.id, invoice_no: i.invoice_no, period: i.period, status: p.status, invoice_status: state(i, P().payments),
+    return { payment_id: p.id, invoice_id: i.id, student_id: i.student_id, invoice_no: i.invoice_no, period: i.period || i.title, status: p.status, invoice_status: state(i, P().payments),
       amount_halalas: p.amount_halalas, paid_at: p.status === 'captured' ? i.paid_at : null, reference: p.status === 'captured' ? p.reference : null,
       created_at: p.created_at };
   };
@@ -115,6 +134,40 @@ export function parentPayRpcs({ P, fail, notify }) {
       const p = payOf(p_payment);
       settle(p);
       return payJson(p);
+    },
+    my_subscriptions() {
+      const w = P();
+      w.payments.forEach(settle);
+      return Object.entries(w.subs || {}).map(([student_id, paid_until]) => ({ student_id, paid_until, active: paid_until >= riyadhDay() }));
+    },
+    child_packages({ p_student }) {
+      const w = P();
+      w.payments.forEach(settle);
+      if (!(p_student in (w.subs || {}))) fail('not_found');
+      const paid_until = w.subs[p_student];
+      const open = w.invoices.find((i) => i.student_id === p_student && i.status === 'due' && i.sub_months);
+      return {
+        student_id: p_student, paid_until, active: !!paid_until && paid_until >= riyadhDay(), plans: w.plans.map((x) => ({ ...x })),
+        receipts: w.invoices.filter((i) => i.student_id === p_student && ['paid', 'refunded'].includes(i.status))
+          .sort((a, b) => b.paid_at.localeCompare(a.paid_at))
+          .map((i) => ({ invoice_id: i.id, invoice_no: i.invoice_no, title: i.title, amount_halalas: i.amount_halalas, status: i.status, paid_at: i.paid_at, months: i.sub_months || null })),
+        open: open ? { invoice_id: open.id, plan_id: open.plan_id, amount_halalas: open.amount_halalas, title: open.title } : null,
+      };
+    },
+    subscribe_child({ p_student, p_plan }) {
+      const w = P();
+      if (!(p_student in (w.subs || {}))) fail('not_found');
+      const f = w.plans.find((x) => x.id === p_plan) || fail('plan_not_available');
+      const same = w.invoices.find((i) => i.student_id === p_student && i.plan_id === f.id && i.status === 'due' && i.sub_months);
+      if (same) return { invoice_id: same.id, reused: true };
+      w.invoices.filter((i) => i.student_id === p_student && i.status === 'due' && i.sub_months).forEach((i) => { i.status = 'canceled'; });
+      const any = w.invoices.find((i) => i.student_id === p_student) || {};
+      const i = { id: uid('inv'), invoice_no: 1100 + w.invoices.length, title: f.name, period: null, student_id: p_student, student_name: any.student_name || '',
+        company_name: any.company_name || '', company_phone: any.company_phone || null, amount_halalas: f.amount_halalas, subtotal_halalas: f.amount_halalas,
+        discount_halalas: 0, discount_reason: null, currency: 'SAR', vat_included: true, status: 'due', due_on: riyadhDay(), paid_at: null,
+        created_at: iso(0), reference: null, plan_id: f.id, sub_months: f.period === 'term' ? 3 : 1 };
+      w.invoices.push(i);
+      return { invoice_id: i.id, reused: false };
     },
     /** DEMO ONLY: the stand-in Tap page records what the "card holder" chose. */
     demo_tap_outcome({ p_payment, p_outcome }) {
@@ -183,7 +236,10 @@ export function buildOwnerPay(w) {
       pay(i, 'pending', 4 * MIN);
     }
   });
-  return { plans, invoices, payments };
+  // stage 8: subscription end per student (most active, some expired or never), company student cap
+  const subs = {};
+  active.forEach((s, k) => { subs[s.id] = k % 5 === 1 ? addDays(today, -(k % 4) - 1) : k % 7 === 6 ? null : addDays(today, 5 + (k * 3) % 40); });
+  return { plans, invoices, payments, subs };
 }
 
 export function ownerPayRpcs({ W, PW, fail, me }) {
@@ -205,6 +261,11 @@ export function ownerPayRpcs({ W, PW, fail, me }) {
   };
   const covers = (w, f) => w.students.filter((s) => s.status === 'active' && (!f.school_id || s.school_id === f.school_id)
     && (!f.route_id || s.route_id === f.route_id));
+  const capJson = (w) => {
+    const plan = w.platformPlanMax ?? 300;
+    const cap = 'studentCap' in w ? w.studentCap : 50;
+    return { cap, plan_max: plan, effective: cap == null ? plan : Math.min(cap, plan), used: w.students.filter((s) => s.status === 'active').length };
+  };
   const openPay = (i) => PW().payments.some((p) => p.invoice_id === i.id && p.status === 'pending' && Date.now() - p.updated < OPEN_MS);
 
   return {
@@ -242,6 +303,49 @@ export function ownerPayRpcs({ W, PW, fail, me }) {
         .map((p) => ({ id: p.id, status: p.status, amount_halalas: p.amount_halalas, created_at: p.created_at, verified_at: p.verified_at,
           tap_charge_id: p.tap_charge_id, tap_reference: p.tap_reference, tap_status: p.tap_status, needs_refund: p.needs_refund && !p.refunded_at,
           refunded_at: p.refunded_at || null, refund_note: p.refund_note || null, payer_name: p.payer_name })) };
+    },
+    // stage 8: «الإيرادات» in the overview
+    owner_revenue({ p_company }) {
+      const w = company(p_company);
+      const pw = PW();
+      const today = riyadhDay();
+      const monthStart = `${today.slice(0, 8)}01`;
+      const paid = pw.invoices.filter((i) => i.status === 'paid' && i.paid_at);
+      const day = (x) => riyadhDay(new Date(x));
+      const sum = (f) => paid.filter(f).reduce((a, i) => a + i.amount_halalas, 0);
+      const act = w.students.filter((s) => s.status === 'active');
+      const live = act.filter((s) => (pw.subs[s.id] || '') >= today).length;
+      return {
+        my_role: me().role === 'staff' ? 'staff' : 'owner',
+        month_halalas: sum((i) => day(i.paid_at) >= monthStart),
+        last30_halalas: sum((i) => day(i.paid_at) >= addDays(today, -30)),
+        paid_this_month: paid.filter((i) => day(i.paid_at) >= monthStart).length,
+        active_subscriptions: live,
+        expired_subscriptions: act.length - live,
+        recent: paid.slice().sort((a, b) => b.paid_at.localeCompare(a.paid_at)).slice(0, 10).map((i) => ({
+          invoice_id: i.id, student_id: i.student_id, student_name: st(w, i.student_id)?.full_name || null, package: i.title,
+          amount_halalas: i.amount_halalas, paid_at: i.paid_at })),
+        needs_refund: pw.payments.filter((p) => p.needs_refund && !p.refunded_at).map((p) => {
+          const i = invOf(p.invoice_id);
+          return { payment_id: p.id, invoice_id: i.id, student_name: st(w, i.student_id)?.full_name || null, amount_halalas: p.amount_halalas,
+            at: p.verified_at || p.created_at, status: p.status };
+        }),
+      };
+    },
+    owner_subscriptions({ p_company }) {
+      const w = company(p_company);
+      const today = riyadhDay();
+      return w.students.filter((s) => s.status === 'active')
+        .map((s) => ({ student_id: s.id, paid_until: PW().subs[s.id] || null, active: (PW().subs[s.id] || '') >= today }));
+    },
+    company_student_cap({ p_company }) { return capJson(company(p_company)); },
+    set_student_cap({ p_company, p_cap }) {
+      const w = company(p_company);
+      owner();
+      if (p_cap != null && !(Number.isInteger(p_cap) && p_cap >= 1 && p_cap <= 100000)) fail('invalid_input');
+      if (p_cap != null && p_cap < w.students.filter((s) => s.status === 'active').length) fail('cap_below_usage');
+      w.studentCap = p_cap ?? null;
+      return capJson(w);
     },
     // security round 3 (P4-2): the owner records a refund done in the Tap dashboard
     mark_payment_refunded({ p_payment, p_note }) {

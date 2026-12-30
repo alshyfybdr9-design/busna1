@@ -202,3 +202,13 @@ insert into public.messages(company_id, conversation_id, sender_user_id, sender_
   ('a0000000-0000-4000-8000-000000000001', 'ae000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000001', 'company',
    'وعليكم السلام، تمام. سجّل غياب الصباح من التطبيق عشان السائق ما ينتظر.', null,
    now() - interval '50 minutes', null);
+
+-- ------------------------------------------------------- stage 8: per-child subscriptions (made up)
+-- سارة active for 20 more days, عمر never subscribed (red «تجديد الاشتراك»), لينا active, يوسف ended yesterday.
+-- A term package for everyone in company A, so the packages sheet offers a choice.
+insert into public.fee_plans(id, company_id, name, school_id, route_id, period, amount_halalas) values
+  ('ac000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000001', 'باقة الفصل الدراسي', null, null, 'term', 95000);
+update public.students set paid_until = app.today_riyadh() + 20 where id = 'a5000000-0000-4000-8000-000000000001';
+update public.students set paid_until = app.today_riyadh() + 40 where id = 'a5000000-0000-4000-8000-000000000003';
+update public.students set paid_until = app.today_riyadh() - 1 where id = 'b5000000-0000-4000-8000-000000000001';
+update public.companies set student_cap = 50 where id = 'a0000000-0000-4000-8000-000000000001';

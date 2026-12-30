@@ -14,7 +14,7 @@ import {
 } from './ui.js';
 import { createBusMap } from './map.js';
 import { ApiError } from './supabase.js';
-import { initPay, viewPayments, viewInvoice, viewPayReturn, viewDemoTap } from './pay.js';
+import { initPay, viewInvoice, viewPayReturn, viewDemoTap, openTapPayment, money } from './pay.js';
 import { initChat, viewMessages, viewThread } from './chat.js';
 import { pushState, enablePush, disablePush } from './push.js';
 
@@ -26,7 +26,7 @@ const MIN = 60_000;
 const THEME_KEY = 'ui.theme'; // device setting, not personal data (kept after sign-out)
 
 let ctx = null;            // { backend, getSession, reloadSession, signOut, homesOf }
-const cache = { children: null, loadedAt: 0, unread: 0, msgUnread: 0 };
+const cache = { children: null, loadedAt: 0, unread: 0, msgUnread: 0, subs: null };
 let cleanups = [];
 let afterHome = null;      // one-shot sheet to show over Home (after linking a child)
 
@@ -96,9 +96,8 @@ export function applyTheme(pref = localStorage.getItem(THEME_KEY) || 'auto') {
 
 function tabbar(active) {
   const items = [
+    // stage 8: no «الإشعارات» / «المدفوعات» tabs (push stays; renewals live on each child)
     ['home', '#/parent', 'i-home', P.tabs.home],
-    ['notifications', '#/parent/notifications', 'i-bell', P.tabs.notifications],
-    ['payments', '#/parent/payments', 'i-card', P.tabs.payments],
     ['messages', '#/parent/messages', 'i-chat', P.tabs.messages],
     ['settings', '#/parent/settings', 'i-user', P.tabs.settings],
   ];
@@ -221,6 +220,13 @@ function childCard(c, live) {
     actions.push(h('div', { class: 'child-card__actions' },
       h('a', { class: 'btn btn--primary', href: `#/parent/track/${c.id}` }, icon('i-pin'), h('span', {}, P.home.actionTrack))));
   }
+  // stage 8: no active subscription → one red «تجديد الاشتراك» (never blocks trips or tracking)
+  const sub = cache.subs?.get(c.id);
+  if (sub && !sub.active) {
+    const renew = h('button', { class: 'btn btn--danger btn--block', type: 'button', 'data-renew': c.id }, icon('i-card'), h('span', {}, A.childSub.renew));
+    renew.addEventListener('click', () => packagesSheet(c));
+    actions.push(h('div', { class: 'child-card__actions' }, renew));
+  }
   // a child with no route yet has no trips: no absence and no history (ux.md §16 #16)
   if (c.assigned !== false) {
     actions.push(h('div', { class: 'child-card__actions' },
@@ -258,20 +264,6 @@ function sortChildren(list) {
 
 // ------------------------------------------------------------------- home
 
-/** A request the company has not answered yet (ux.md §4.6): name, company, cancel. */
-function pendingRequestCard(r, reload) {
-  const H = P.home;
-  const cancel = h('button', { class: 'btn btn--plain btn--sm', type: 'button' }, P.request.cancelRequest);
-  cancel.addEventListener('click', async () => {
-    if (!await confirmDialog({ title: fill(P.request.cancelConfirm, { name: firstName(r.full_name) }), confirm: P.request.cancelRequest, danger: true })) return;
-    setBusy(cancel, true);
-    try { await rpc('cancel_child_request', { p_student: r.student_id }); reload(); } catch (ex) { setBusy(cancel, false); toast(errorText(ex), { danger: true }); }
-  });
-  return h('article', { class: 'card stack stack--sm', 'data-pending-request': r.student_id },
-    h('p', { class: 'row text-headline' }, icon('i-clock', 'icon--md'), h('span', {}, fill(H.pendingRequest, { name: firstName(r.full_name) }))),
-    h('p', { class: 'text-subhead text-secondary' }, fill(H.pendingRequestBody, { company: r.company_name })),
-    h('div', {}, cancel));
-}
 
 async function viewHome() {
   const s = ctx.session();
@@ -292,7 +284,8 @@ async function viewHome() {
 
   const load = async () => {
     try {
-      const [list, asked] = await Promise.all([loadChildren(), rpc('my_child_requests').catch(() => [])]);
+      const [list, subs] = await Promise.all([loadChildren(), rpc('my_subscriptions').catch(() => [])]);
+      cache.subs = new Map(subs.map((x) => [x.student_id, x]));
       const lives = {};
       await Promise.all(list.filter((c) => c.trackable).map(async (c) => {
         try { lives[c.id] = await rpc('track_child', { p_student: c.id }); } catch { /* ETA is optional */ }
@@ -300,10 +293,7 @@ async function viewHome() {
       clear(errorSlot);
       cards.removeAttribute('aria-busy');
       clear(cards);
-      cards.append(...asked.map((r) => pendingRequestCard(r, load)));
-      if (!list.length && asked.length) {
-        cards.append(h('a', { class: 'btn btn--plain', href: '#/parent/link' }, icon('i-plus'), h('span', {}, P.home.addChild)));
-      } else if (!list.length) {
+      if (!list.length) {
         cards.append(h('div', { class: 'card card--lg' },
           emptyState({
             iconName: 'i-child', title: P.home.emptyTitle, text: P.home.emptyBody,
@@ -349,6 +339,9 @@ async function viewChild(id) {
     iconName: 'i-medical', title: C.medical,
     subtitle: c.medical_consent ? C.medicalAllowed : C.medicalNotAllowed, onclick: () => medicalSheet(c),
   });
+  const subBox = h('div', { 'data-child-sub': c.id }, skeletonCard());
+  rpc('child_packages', { p_student: c.id }).then((pk) => { clear(subBox).append(subscriptionSection(c, pk)); })
+    .catch(() => { clear(subBox); });
   const MN = A.medicalNote;
   const medicalNote = listRow({
     iconName: 'i-medical', title: c.has_medical_note ? MN.replace : MN.add,
@@ -374,9 +367,78 @@ async function viewChild(id) {
         medical,
         medicalNote,
       ], footer: C.noDriverCall }),
+      subBox,
       listGroup({ rows: [
         listRow({ href: `#/parent/messages/${c.company_id}/${c.id}`, iconName: 'i-chat', title: A.messages.entry, subtitle: c.company_name }),
       ] })));
+}
+
+// ------------------------------------------------- subscription (stage 8)
+
+/** «الاشتراك والإيصالات» in the child page: state, renew, paid receipts. */
+function subscriptionSection(c, pk) {
+  const CS = A.childSub;
+  const state = pk.active
+    ? listRow({ iconName: 'i-check-circle', title: fill(CS.activeUntil, { date: formatDate(pk.paid_until) }), chevron: false })
+    : listRow({ iconName: 'i-alert', iconTone: 'danger', title: pk.paid_until ? fill(CS.endedOn, { date: formatDate(pk.paid_until) }) : CS.none,
+      subtitle: CS.safety, chevron: false });
+  const renew = h('button', { class: `btn ${pk.active ? 'btn--secondary' : 'btn--danger'} btn--block`, type: 'button', 'data-renew': c.id },
+    icon('i-card'), h('span', {}, CS.renew));
+  renew.addEventListener('click', () => packagesSheet(c, pk));
+  const receipts = pk.receipts.map((r) => listRow({
+    href: `#/parent/invoice/${r.invoice_id}`, iconName: 'i-card', iconTone: 'neutral',
+    title: r.title, subtitle: [r.paid_at ? formatDate(r.paid_at) : null, r.status === 'refunded' ? CS.refunded : null].filter(Boolean).join(' · '),
+    value: money(r.amount_halalas),
+  }));
+  return h('div', { class: 'stack stack--sm' },
+    listGroup({ header: CS.section, rows: [state] }),
+    renew,
+    listGroup({ header: CS.receipts, rows: receipts.length ? receipts : [listRow({ title: CS.noReceipts, chevron: false })] }));
+}
+
+/** Packages that apply to this child → choose → pay with Tap (server prices the invoice). */
+async function packagesSheet(c, pk = null) {
+  const CS = A.childSub;
+  const name = firstName(c.full_name);
+  const s = sheetDialog(fill(CS.packagesTitle, { name }), { closeLabel: t.common.close });
+  s.body.append(skeletonCard());
+  s.open();
+  try { pk = pk || await rpc('child_packages', { p_student: c.id }); } catch (ex) { clear(s.body).append(errorCard(ex, () => { s.close(); packagesSheet(c); })); return; }
+  clear(s.body);
+  if (!pk.plans.length) { s.body.append(h('p', { class: 'text-callout text-secondary' }, CS.noPlans)); return; }
+  let chosen = pk.open?.plan_id && pk.plans.some((x) => x.id === pk.open.plan_id) ? pk.open.plan_id : (pk.plans.length === 1 ? pk.plans[0].id : null);
+  const pay = h('button', { class: 'btn btn--primary btn--block btn--lg', type: 'button', disabled: !chosen }, CS.choose);
+  const label = () => {
+    const p = pk.plans.find((x) => x.id === chosen);
+    pay.disabled = !p;
+    pay.textContent = p ? fill(CS.pay, { amount: money(p.amount_halalas) }) : CS.choose;
+  };
+  const options = h('div', { class: 'stack stack--sm', role: 'radiogroup', 'aria-label': CS.choose },
+    ...pk.plans.map((p) => {
+      const radio = h('input', { type: 'radio', name: `pkg-${c.id}`, value: p.id, checked: p.id === chosen });
+      radio.addEventListener('change', () => { if (radio.checked) { chosen = p.id; label(); } });
+      return h('label', { class: 'card check', 'data-plan': p.id }, radio,
+        h('span', { class: 'grow stack stack--xs' }, h('span', { class: 'text-headline' }, p.name),
+          h('span', { class: 'text-subhead text-secondary' }, p.period === 'term' ? CS.term : CS.month)),
+        h('span', { class: 'text-headline num' }, money(p.amount_halalas)));
+    }));
+  pay.addEventListener('click', async () => {
+    if (!chosen) return;
+    setBusy(pay, true);
+    let inv;
+    try { inv = await rpc('subscribe_child', { p_student: c.id, p_plan: chosen }); } catch (ex) { setBusy(pay, false); toast(errorText(ex), { danger: true }); return; }
+    setBusy(pay, false);
+    // the existing verified pipeline: pay-create → Tap → webhook / pay-status → confirm (amount from the invoice)
+    await openTapPayment({ invoice_id: inv.invoice_id }, pay, async () => {
+      s.close();
+      cache.subs = null;
+      cache.children = null;
+      toast(t.notifications.paymentConfirmed.title);
+      viewChild(c.id);
+    });
+  });
+  label();
+  s.body.append(h('div', { class: 'stack' }, h('p', { class: 'text-callout text-secondary' }, CS.packagesBody), options, pay));
 }
 
 /** F-2: the parent writes the medical note directly; it is encrypted and never shown back. */
@@ -1069,7 +1131,7 @@ async function viewNotifications() {
             const kid = n.student_id ? childById(list, n.student_id) : null;
             const payKind = ['invoice_issued', 'payment_confirmed', 'payment_failed'].includes(n.kind);
             const href = n.kind === 'message' ? '#/parent/messages'
-              : payKind ? (n.data?.invoice_id ? `#/parent/invoice/${n.data.invoice_id}` : '#/parent/payments')
+              : payKind ? (n.data?.invoice_id ? `#/parent/invoice/${n.data.invoice_id}` : '#/parent')
               : kid ? (kid.trackable && n.kind !== 'dropped' ? `#/parent/track/${kid.id}` : `#/parent/child/${kid.id}`) : null;
             return listRow({
               href, iconName: txt.icon, iconTone: txt.danger ? 'danger' : 'soft', tall: true,
@@ -1419,88 +1481,9 @@ function viewLink(prefill = '') {
       h('hr', { class: 'divider' }),
       h('section', { class: 'card stack stack--xs' },
         h('h2', { class: 'text-headline' }, L.noCodeTitle),
-        h('p', { class: 'text-subhead text-secondary' }, L.noCodeBody),
-        h('a', { class: 'btn btn--secondary', href: '#/parent/request' }, L.noCodeCta)))));
+        h('p', { class: 'text-subhead text-secondary' }, A.link.noCodeBody)))));
 }
 
-/** «طلب إضافة طالب» (ux.md §4.6): the company reviews it; nothing is linked until it approves. */
-function viewRequest() {
-  const R = P.request;
-  let company = null;
-  let relation = null;
-  const mk = (id, label, control, { hint = null, optional = false } = {}) => {
-    control.id = id;
-    const err = h('p', { class: 'field__error', id: `${id}-err`, hidden: true });
-    const hintEl = hint ? h('p', { class: 'field__hint', id: `${id}-hint` }, hint) : null;
-    control.setAttribute('aria-describedby', [hintEl && `${id}-hint`, `${id}-err`].filter(Boolean).join(' '));
-    const el = h('div', { class: 'field' }, h('label', { class: 'field__label', for: id }, label,
-      optional ? h('span', { class: 'field__optional' }, ` ${t.common.optional}`) : null), control, hintEl, err);
-    return { el, control, err: (text) => setFieldError(el, control, err, text) };
-  };
-  const q = mk('req-company', R.companyLabel, h('input', { class: 'input', type: 'search', autocomplete: 'off', placeholder: R.companyPlaceholder, maxlength: 60 }));
-  const results = h('div', { 'aria-live': 'polite' });
-  const name = mk('req-name', R.nameLabel, h('input', { class: 'input', autocomplete: 'off', placeholder: R.namePlaceholder, maxlength: 80 }));
-  const school = mk('req-school', R.schoolLabel, h('input', { class: 'input', autocomplete: 'off', maxlength: 120 }));
-  const district = mk('req-district', R.districtLabel, h('input', { class: 'input', autocomplete: 'off', maxlength: 80 }), { hint: R.districtHint, optional: true });
-  const note = mk('req-note', R.noteLabel, h('textarea', { class: 'textarea', rows: 2, maxlength: 300 }), { optional: true });
-  const relErr = h('p', { class: 'field__error', role: 'alert', hidden: true });
-  const relField = h('div', { class: 'field' }, h('p', { class: 'field__label' }, A.link.relationLabel),
-    h('div', { class: 'cluster' }, ...chipsWrap([
-      { value: 'father', label: t.common.relations.father }, { value: 'mother', label: t.common.relations.mother },
-      { value: 'guardian', label: t.common.parent }, { value: 'other', label: t.common.relations.other },
-    ], (v) => { relation = v; relField.classList.remove('field--error'); relErr.hidden = true; })),
-    relErr);
-
-  const pick = (c) => {
-    company = c;
-    q.control.value = c.city ? `${c.name} · ${c.city}` : c.name;
-    q.err(null);
-    clear(results);
-  };
-  let timer = 0;
-  let seq = 0;
-  q.control.addEventListener('input', () => {
-    company = null;
-    clearTimeout(timer);
-    const v = q.control.value.trim();
-    if (v.length < 2) { clear(results); return; }
-    timer = setTimeout(async () => {
-      const mine = ++seq;
-      let list = [];
-      try { list = await rpc('request_companies', { p_q: v }); } catch (ex) { if (mine === seq) clear(results).append(h('p', { class: 'text-footnote text-danger' }, errorText(ex))); return; }
-      if (mine !== seq) return;
-      clear(results).append(list.length
-        ? listGroup({ rows: list.map((c) => listRow({ iconName: 'i-bus', title: c.name, subtitle: c.city || null, chevron: false, onclick: () => pick(c) })) })
-        : h('p', { class: 'text-footnote text-secondary' }, R.companyNone));
-    }, 300);
-  });
-
-  const btn = h('button', { class: 'btn btn--primary btn--block', type: 'submit' }, R.submit);
-  const form = h('form', { class: 'stack', novalidate: true }, q.el, results, name.el, school.el, district.el, relField, note.el, btn);
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    let bad = null;
-    if (!company) { q.err(R.companyNone); bad ||= q.control; }
-    if (name.control.value.trim().length < 2) { name.err(R.namePlaceholder); bad ||= name.control; }
-    if (school.control.value.trim().length < 2) { school.err(R.schoolLabel); bad ||= school.control; }
-    if (!relation) { relField.classList.add('field--error'); clear(relErr).append(icon('i-alert'), h('span', {}, A.link.relationRequired)); relErr.hidden = false; }
-    if (bad || !relation) { bad?.focus(); return; }
-    setBusy(btn, true, t.common.saving);
-    try {
-      await rpc('request_child', {
-        p_company: company.id, p_full_name: name.control.value.trim(), p_school_name: school.control.value.trim(),
-        p_district: district.control.value.trim() || null, p_note: note.control.value.trim() || null, p_relation: relation,
-      });
-      toast(R.sent);
-      location.hash = '#/parent';
-    } catch (ex) {
-      setBusy(btn, false);
-      toast(errorText(ex), { danger: true });
-    }
-  });
-  render(compactTopbar(R.title, { back: '#/parent/link' }),
-    h('main', { class: 'page' }, h('div', { class: 'stack stack--lg' }, h('p', { class: 'text-callout' }, R.intro), form)));
-}
 
 function viewLinkConfirm(code, p) {
   const L = P.link;
@@ -1594,7 +1577,7 @@ export async function routeParent(path) {
     // back from Tap (or the demo stand-in); needs a guardian session like every parent screen
     if (parts[1] === 'return') return viewPayReturn(), true;
     if (parts[1] === 'demo-tap') return viewDemoTap(), true;
-    location.hash = '#/parent/payments';
+    location.hash = '#/parent';
     return true;
   }
   if (parts[0] !== 'parent') { location.hash = '#/parent'; return true; }
@@ -1608,14 +1591,13 @@ export async function routeParent(path) {
     case 'history': return viewHistory(id), true;
     case 'receivers': return viewReceivers(id), true;
     case 'notifications': return viewNotifications(), true;
-    case 'payments': return viewPayments(), true;
+    case 'payments': location.hash = '#/parent'; return true; // stage 8: no payments tab
     case 'invoice': return viewInvoice(id), true;
     case 'settings': return viewSettings(), true;
     case 'messages': return (id ? viewThread(id, parts[3] ? decodeURIComponent(parts[3]) : null) : viewMessages()), true;
     case 'privacy': return viewPrivacy(), true;
     case 'delete-account': return viewDeleteAccount(), true;
     case 'link': return viewLink(id || ''), true;
-    case 'request': return viewRequest(), true;
     default: location.hash = '#/parent'; return true;
   }
 }

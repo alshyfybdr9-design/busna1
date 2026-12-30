@@ -56,17 +56,19 @@ const AUDIENCE = {
   platform_cancel_invoice: 'platform', platform_invoices: 'platform', platform_log: 'platform',
   // UX §16 (stage 7)
   correct_trip_record: 'crew', request_data_export: 'self', request_account_deletion: 'self', cancel_data_request: 'self',
-  my_data_requests: 'self', platform_contact: 'self', request_child: 'self', request_companies: 'self',
-  cancel_child_request: 'guardian', reject_student_request: 'manager', owner_student_requests: 'manager',
+  my_data_requests: 'self', platform_contact: 'self',
   platform_data_requests: 'platform', platform_complete_data_request: 'platform', platform_set_contact: 'platform',
-  my_child_requests: 'self', // P7-1: pending requests are read by the requester, not via a guardian row
+  // stage 8 (owner review): per-child subscriptions, revenue, company student cap. Child requests were removed.
+  my_subscriptions: 'guardian', child_packages: 'guardian', subscribe_child: 'guardian',
+  owner_revenue: 'manager', owner_subscriptions: 'manager', company_student_cap: 'manager',
+  set_student_cap: 'owner',
 };
 // Functions whose PURPOSE is to add a row to a company the caller does not belong to yet (a parent asking a
 // company to take their child). Their limits are tested in 19-stage7-ux; here they are only checked for leaks.
-const CROSS_COMPANY_BY_DESIGN = new Set(['request_child']);
+const CROSS_COMPANY_BY_DESIGN = new Set([]); // child requests were removed in stage 8
 // announced by the Code team, may not exist yet in the migrations; once they exist they are checked like the rest
 const PLANNED = new Set(['correct_trip_record', 'request_data_export', 'request_account_deletion', 'cancel_data_request',
-  'my_data_requests', 'platform_contact', 'request_child', 'request_companies', 'cancel_child_request', 'reject_student_request',
+  'my_data_requests', 'platform_contact',
   'platform_data_requests', 'platform_complete_data_request', 'platform_set_contact']);
 
 // uuid argument name -> table the victim's id is taken from ('user:<role>' = a victim user id, 'fresh' = new uuid)

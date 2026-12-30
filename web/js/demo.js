@@ -618,27 +618,6 @@ export function createDemoBackend(ApiError) {
       r.status = 'canceled'; r.closed_at = iso(0);
       return null;
     },
-    request_companies({ p_q }) {
-      const q = String(p_q || '').trim();
-      if (q.length < 2) return [];
-      return [{ id: COMPANY.id, name: COMPANY.name, city: 'الرياض' }].filter((c) => c.name.includes(q) || c.city.includes(q));
-    },
-    request_child({ p_company, p_full_name, p_school_name, p_relation }) {
-      const w = W(); w.childRequests ||= [];
-      if (p_company !== COMPANY.id) fail('not_found');
-      if (String(p_full_name || '').trim().length < 2 || String(p_school_name || '').trim().length < 2
-        || !['father', 'mother', 'guardian', 'other'].includes(p_relation)) fail('invalid_input');
-      const r = { student_id: uid(), full_name: String(p_full_name).trim(), company_id: COMPANY.id, company_name: COMPANY.name, created_at: iso(0) };
-      w.childRequests.push(r);
-      return { ok: true, student_id: r.student_id, status: 'pending' };
-    },
-    my_child_requests() { return (W().childRequests || []).map((r) => ({ ...r })); },
-    cancel_child_request({ p_student }) {
-      const w = W();
-      if (!(w.childRequests || []).some((r) => r.student_id === p_student)) fail('not_found');
-      w.childRequests = w.childRequests.filter((r) => r.student_id !== p_student);
-      return null;
-    },
     correct_trip_record({ p_trip, p_student, p_to, p_reason }) {
       const tr = crewTrip(p_trip);
       const st = tr.students.find((x) => x.student_id === p_student);

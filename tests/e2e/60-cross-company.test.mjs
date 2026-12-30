@@ -10,8 +10,8 @@ let bIds = {};
 const CALLERS = ['ownerA', 'staffA', 'driverA', 'attendantA', 'parentA1'];
 // what company B looks like from the outside: names, phones and ids that must never come back
 const B_MARKERS = ['يوسف', 'ريم', 'أم ريم', 'أبو يوسف', 'مسارات الشمال', 'مسار حي النرجس', 'سعد الإداري', '9665000002', '966500000202'];
-// by design a request may be sent to any active company (it creates only a pending request there; P7-1)
-const SKIP = new Set(['request_child']);
+// (stage 8 dropped request_child, the only function that was skipped here)
+const SKIP = new Set([]);
 
 // one hash of all of B's rows that matter; compared before and after the sweep
 const fingerprint = () => stack.query(`select md5(string_agg(x, '|' order by x)) h from (
@@ -124,7 +124,10 @@ test('company A rows are refused to company B users the same way (spot check)', 
     ['owner_student', { p_student: IDS.sara }], ['owner_trip', { p_trip: (await stack.query(`select id from public.trips where company_id = $1 limit 1`, [IDS.companyA]))[0].id }],
     ['owner_students', { p_company: IDS.companyA }], ['track_child', { p_student: IDS.sara }], ['student_medical', { p_student: IDS.sara }],
     ['correct_trip_record', { p_trip: (await stack.query(`select id from public.trips where company_id = $1 limit 1`, [IDS.companyA]))[0].id, p_student: IDS.sara, p_to: 'boarded', p_reason: 'mistake' }],
-    ['owner_student_requests', { p_company: IDS.companyA }],
+    ['owner_revenue', { p_company: IDS.companyA }], ['owner_subscriptions', { p_company: IDS.companyA }],
+    ['company_student_cap', { p_company: IDS.companyA }], ['set_student_cap', { p_company: IDS.companyA, p_cap: 5 }],
+    ['child_packages', { p_student: IDS.sara }], ['subscribe_child', { p_student: IDS.sara, p_plan: 'ac000000-0000-4000-8000-000000000001' }],
+    ['save_route_stops', { p_route: 'aa000000-0000-4000-8000-000000000001', p_stops: [] }],
   ]) {
     const r = await stack.rpc(tok, fn, args);
     assert.ok(r.status !== 200 || harmless(r.data), `${fn}: ${r.status} ${JSON.stringify(r.data).slice(0, 120)}`);

@@ -1,7 +1,7 @@
 # باصنا للمدارس (Busna for Schools)
 
-School transport PWA for Saudi companies: parents follow the bus and pay fees, drivers and attendants record
-boarding and drop-off, and the company runs routes, students, staff and invoices.
+School transport PWA for Saudi companies: parents follow the bus and renew each child's subscription, drivers
+and attendants record boarding and drop-off, and the company runs routes, students, staff and packages.
 
 - `web/` is the app: plain ES modules with no build step. Text lives in `web/js/copy.js`.
 - `supabase/migrations/` holds the database. Row-level security is on everywhere, and every write goes
@@ -66,9 +66,37 @@ the real REST API. Everything is local and made up; nothing here is used in prod
   with the other company's ids. Screenshots go to `E2E_SHOTS` (default: a scratch folder).
 - Needs Playwright with Chromium installed globally (`npm i -g playwright && npx playwright install chromium`).
 
+## Subscriptions (stage 8)
+
+- Each student has `paid_until` (an end date). The parent home shows a red «تجديد الاشتراك» on a child
+  with no active subscription (never subscribed, or ended); the child page shows «الاشتراك ساري لين …»
+  and the receipts. There are no «الإشعارات» or «المدفوعات» tabs (push stays).
+- Packages are the company's fee plans (name, monthly or term, price, scope all / school / route,
+  active), edited by the owner in «الإعدادات» › «الباقات». A term is 3 months.
+- `subscribe_child(student, plan)` is for the child's own guardian only, refuses inactive or
+  non-applicable plans (`plan_not_available`), prices the invoice on the server, reuses the open invoice
+  for the same package and is rate limited. Payment then follows the Tap steps below unchanged.
+- When `confirm_tap_charge` marks that invoice paid, a trigger extends `paid_until` by the package period
+  from the later of today (Riyadh) and the current end date. A recorded refund takes it back.
+- An ended subscription **never** blocks boarding, tracking, handover or alerts; it only shows the red button.
+  An unpaid renewal the parent left does not block account deletion.
+- «نظرة عامة» shows «الإيرادات» for the owner and staff: this month, last 30 days, paid this month,
+  active / expired subscriptions (with a link to the filtered students), recent payments, and the
+  needs-refund list with «تسجيل استرجاع الدفعة» (owner only).
+- «الحد الأعلى للطلاب» (`companies.student_cap`, owner, in «الإعدادات») limits active students for the
+  whole company. Adding or reactivating past it fails with `student_cap`; the platform plan's limit
+  still applies (the lower one wins).
+- «المسارات» shows a box per route (closed by default). The ^ button opens a map with the numbered stops,
+  the line in order and the school; while setting a stop's location a tap on the map places it.
+  Coordinates must be inside Saudi Arabia (checked on the server).
+- Removed in stage 8: the parent «طلب إضافة طالب» flow (§4.6) with `request_child`,
+  `request_companies`, `cancel_child_request`, `my_child_requests`, `owner_student_requests`,
+  `reject_student_request` and the `child_requests` table; the owner «المدفوعات», «التقويم» and
+  «التقارير» tabs (their backend functions stay for now).
+
 ## Payments in short
 
-1. The parent taps «ادفع».
+1. The parent taps «ادفع» (in the packages sheet of «تجديد الاشتراك»).
 2. `pay-create` runs with the parent's JWT and calls `create_payment(invoice)`. That function refuses
    paid or canceled invoices, reuses an open payment, and is rate limited.
 3. `pay-create` then opens a Tap charge using the company's own key and the amount from the database.

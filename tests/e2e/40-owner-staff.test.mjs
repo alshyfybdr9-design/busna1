@@ -1,5 +1,5 @@
-// Owner A and staff A through the real UI: students and cards, invite → a new parent links, chats, invoices,
-// the parent «طلب إضافة طالب» → owner approves, and what staff may not do.
+// Owner A and staff A through the real UI: students and cards, invite → a new parent links, chats, revenue in
+// «نظرة عامة», packages + the student cap in «الإعدادات», routes as boxes with a map, and what staff may not do.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startStack, openBrowser, newDevice, signIn, settle, shot, assertNoLeak, mainText, sleep, PHONES, IDS } from './helpers.mjs';
@@ -71,7 +71,7 @@ test('owner invites a new parent for لينا; that parent signs up and links wi
   await parent.context.close();
 });
 
-test('owner replies in a parent chat; invoices show amounts as «350 ر.س»', async () => {
+test('owner replies in a parent chat', async () => {
   await go(owner, '#/company/chats');
   await owner.page.getByText('أبو سارة').first().click();
   await owner.page.locator('textarea.composer__input').fill('تمام، وصلت رسالتك.');
@@ -80,44 +80,86 @@ test('owner replies in a parent chat; invoices show amounts as «350 ر.س»', a
   const m = await stack.query(`select sender_side from public.messages where body = 'تمام، وصلت رسالتك.'`);
   assert.deepEqual(m.map((x) => x.sender_side), ['company']);
   await shot(owner.page, 'owner-a-chat');
-  await go(owner, '#/company/payments');
-  const text = await mainText(owner.page);
-  assert.match(text, /350 ر\.س/);
-  assert.doesNotMatch(text, /\dر\.س/);   // always a space before the currency (ux.md §16 #14)
-  await shot(owner.page, 'owner-a-payments');
 });
 
-test('§4.6: a parent asks for a new child; nothing is linked until the owner approves', async () => {
-  const parent = await newDevice(browser, stack);
-  await signIn(parent.page, stack, PHONES.parentA1);
-  await go(parent, '#/parent/link');
-  await parent.page.getByRole('link', { name: 'طلب إضافة طالب' }).click();
-  await parent.page.locator('#req-company').fill('الواحة');
-  await parent.page.getByText('نقل الواحة (تجريبي)').first().click();
-  await parent.page.locator('#req-name').fill('فيصل التجريبي');
-  await parent.page.locator('#req-school').fill('مدرسة الربيع (تجريبية)');
-  await parent.page.locator('#req-district').fill('الورود');
-  await parent.page.getByRole('button', { name: 'الأب', exact: true }).click();
-  await shot(parent.page, 'parent-a1-request');
-  await parent.page.getByRole('button', { name: 'إرسال الطلب' }).click();
-  await parent.page.waitForURL(/#\/parent$/);
-  await parent.page.locator('[data-pending-request]').first().waitFor();
-  assert.match(await mainText(parent.page), /طلب إضافة فيصل/);
-  const pending = (await stack.rpc(await stack.tokenFor(PHONES.parentA1), 'my_children')).data;
-  assert.ok(!pending.some((k) => k.full_name === 'فيصل التجريبي'));
+test('no «المدفوعات», «التقويم», «التقارير» tabs; «نظرة عامة» shows revenue (amounts as «350 ر.س») and links to expired subscriptions', async () => {
+  await go(owner, '#/company');
+  const tabs = await owner.page.locator('.toptabs a, nav a').allInnerTexts();
+  assert.ok(!tabs.some((x) => /المدفوعات|التقويم|التقارير/.test(x)), tabs.join('|'));
+  const rev = owner.page.locator('[data-revenue]');
+  await rev.waitFor();
+  const text = await rev.innerText();
+  assert.match(text, /الإيرادات/);
+  assert.match(text, /350 ر\.س/);
+  assert.doesNotMatch(text, /\dر\.س/);   // always a space before the currency (ux.md §16 #14)
+  assert.match(text, /اشتراكات منتهية\s*1/);
+  await shot(owner.page, 'owner-a-overview-revenue');
+  await rev.locator('[data-expired-link]').click();
+  await owner.page.waitForURL(/#\/company\/students$/);
+  assert.equal(await owner.page.locator('select[data-filter="sub"]').inputValue(), 'expired');
+  await owner.page.locator(`a[href="#/company/students/${IDS.omar}"]`).first().waitFor();
+  const names = await owner.page.locator('a[href^="#/company/students/"]').allInnerTexts();
+  assert.ok(!names.some((x) => /سارة|لينا/.test(x)), names.join('|'));
+  for (const hash of ['#/company/payments', '#/company/calendar', '#/company/reports']) {
+    await go(owner, hash);
+    assert.match(owner.page.url(), /#\/company$/);
+  }
+});
 
-  await go(owner, '#/company/students');
-  const req = owner.page.locator('[data-request]').first();
-  await req.waitFor();
-  assert.match(await req.innerText(), /أبو سارة/);
-  await shot(owner.page, 'owner-a-requests');
-  await req.getByRole('button', { name: 'قبول' }).click();
-  await sleep(1200);
-  const kids = (await stack.rpc(await stack.tokenFor(PHONES.parentA1), 'my_children')).data;
-  assert.ok(kids.some((k) => k.full_name === 'فيصل التجريبي' && k.status === 'active'));
-  const n = await stack.query(`select count(*)::int n from public.notifications where kind = 'child_added' and user_id = (select user_id from public.guardians where id = $1)`, [IDS.guardianA1]);
-  assert.equal(n[0].n, 1);
-  await parent.context.close();
+test('settings: packages (fee plans) and the company student cap «3 من 3»; adding past the cap is refused with a clear message', async () => {
+  await go(owner, '#/company/settings');
+  await owner.page.locator('[data-packages]').getByText('باقة الفصل الدراسي').waitFor();
+  const used = (await stack.query(`select count(*)::int n from public.students where company_id = $1 and status = 'active'`, [IDS.companyA]))[0].n;
+  const capBox = owner.page.locator('[data-student-cap]');
+  assert.match(await capBox.innerText(), new RegExp(`${used} من 50`));
+  await shot(owner.page, 'owner-a-settings-packages-cap');
+  await capBox.locator('input').fill(String(used - 1));
+  await capBox.getByRole('button', { name: 'حفظ' }).click();
+  await owner.page.getByText('الحد أقل من عدد الطلاب الحاليين.').waitFor();
+  await capBox.locator('input').fill(String(used));
+  await capBox.getByRole('button', { name: 'حفظ' }).click();
+  await owner.page.locator('[data-student-cap]', { hasText: `${used} من ${used}` }).waitFor();
+  await go(owner, '#/company/students/new');
+  await owner.page.locator('main input').first().fill('طالب فوق الحد');
+  await owner.page.locator('main select').first().selectOption({ index: 1 });
+  await owner.page.getByRole('button', { name: 'حفظ' }).click();
+  await owner.page.getByText(/وصلتوا للحد الأعلى للطلاب/).waitFor();
+  const n = await stack.query(`select count(*)::int n from public.students where full_name = 'طالب فوق الحد'`);
+  assert.equal(n[0].n, 0);
+  await stack.query(`update public.companies set student_cap = 50 where id = $1`, [IDS.companyA]);
+});
+
+test('routes: a closed box per route; ^ opens it with a map (numbered stops, school); a tap on the map sets a stop location', async () => {
+  await go(owner, '#/company/routes');
+  const box = owner.page.locator(`[data-route="${IDS.routeA1}"]`);
+  await box.waitFor();
+  const toggle = box.locator(`[data-route-toggle="${IDS.routeA1}"]`);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await owner.page.locator('[data-route-map]').count(), 0);
+  await shot(owner.page, 'owner-a-routes-closed');
+  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  const map = box.locator('[data-route-map]');
+  await map.locator('.leaflet-marker-icon').first().waitFor({ timeout: 10000 });
+  assert.ok(await map.locator('.map-marker--num').count() >= 1);
+  assert.equal(await map.locator('.map-marker--school').count(), 1);
+  // set the first stop's location from the map, then save
+  await box.locator('[data-locate="0"]').click();
+  assert.equal(await map.getAttribute('data-picking'), 'true');
+  await map.click({ position: { x: 120, y: 120 } });
+  await owner.page.getByText('تم تحديد الموقع').waitFor();
+  const before = (await stack.query(`select lat::text, lng::text from public.route_stops where route_id = $1 order by seq limit 1`, [IDS.routeA1]))[0];
+  await box.getByRole('button', { name: 'حفظ المحطات' }).click();
+  await sleep(1500);
+  const after_ = (await stack.query(`select lat, lng from public.route_stops where route_id = $1 order by seq limit 1`, [IDS.routeA1]))[0];
+  assert.notDeepEqual([String(after_.lat), String(after_.lng)], [before.lat, before.lng]);
+  assert.ok(after_.lat > 16 && after_.lat < 32.5 && after_.lng > 34.4 && after_.lng < 55.7);
+  // still open after the save (the open boxes are remembered); closing removes the map
+  const toggle2 = owner.page.locator(`[data-route-toggle="${IDS.routeA1}"]`);
+  await owner.page.locator(`[data-route="${IDS.routeA1}"] [data-route-map] .leaflet-marker-icon`).first().waitFor();
+  await shot(owner.page, 'owner-a-routes-open');
+  await toggle2.click();
+  assert.equal(await owner.page.locator('[data-route-map]').count(), 0);
 });
 
 test('staff: dashboard without owner-only actions, and the server refuses them', async () => {

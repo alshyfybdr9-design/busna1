@@ -129,14 +129,14 @@ export function buildPayload(n: DueNotification): PushPayload {
     case 'invoice_issued':
       title = C.invoiceIssued.title;
       body = fill(C.invoiceIssued.body, { period: clip(d.period, 30), amount: amountFmt.format((Number(d.amount_halalas) || 0) / 100), date: fmt(shortDateFmt, d.due_on) || '—' });
-      url = id(d.invoice_id) ? `#/parent/invoice/${d.invoice_id}` : '#/parent/payments'; break;
+      url = id(d.invoice_id) ? `#/parent/invoice/${d.invoice_id}` : '#/parent'; break;
     case 'payment_confirmed':
       title = C.paymentConfirmed.title;
       body = fill(C.paymentConfirmed.body, { period: clip(d.period, 30), amount: amountFmt.format((Number(d.amount_halalas) || 0) / 100) });
-      url = id(d.invoice_id) ? `#/parent/invoice/${d.invoice_id}` : '#/parent/payments'; break;
+      url = id(d.invoice_id) ? `#/parent/invoice/${d.invoice_id}` : '#/parent'; break;
     case 'payment_failed':
       title = C.paymentFailed.title; body = fill(C.paymentFailed.body, { period: clip(d.period, 30) });
-      url = id(d.invoice_id) ? `#/parent/invoice/${d.invoice_id}` : '#/parent/payments'; break;
+      url = id(d.invoice_id) ? `#/parent/invoice/${d.invoice_id}` : '#/parent'; break;
     case 'message':
       if (d.side === 'parent') {
         title = C.push.messageCompanyTitle; body = C.push.messageCompanyBody;

@@ -16,12 +16,14 @@ import { ApiError } from './supabase.js';
 import { qrSvg, drawQr } from './qr.js';
 import { invoiceStatus, money, openTapPayment } from './pay.js';
 import { bubbleList, composer, CHAT_POLL_MS } from './chat.js';
+import { createRouteMap, inSaudi } from './map.js';
 
 const O = t.owner;
 const A = t.added.owner;
 const OPAY = t.added.ownerPay;
 
-const TABS = ['overview', 'trips', 'students', 'routes', 'buses', 'staff', 'schools', 'payments', 'calendar', 'announcements', 'chats', 'reports', 'settings'];
+// stage 8: no «المدفوعات» (revenue is in «نظرة عامة», packages in «الإعدادات»), «التقويم», «التقارير»
+const TABS = ['overview', 'trips', 'students', 'routes', 'buses', 'staff', 'schools', 'announcements', 'chats', 'settings'];
 const POLL_MS = 15_000;
 
 let ctx = null;
@@ -35,7 +37,7 @@ const S = {
   token: 0,
   reportKind: 'attendance',
   tripsRange: 'today',
-  filters: { q: '', school: '', route: '', status: 'active' },
+  filters: { q: '', school: '', route: '', status: 'active', sub: '' },
   pay: { period: null, status: '', q: '' },
   chat: { filter: 'all' },
   chatUnread: 0,
@@ -104,6 +106,7 @@ export async function routeOwner(path) {
   if (!TABS.includes(tab) || (tab === 'settings' && !isOwner())) { location.hash = '#/company'; return true; }
 
   const token = ++S.token;
+  destroyRouteMaps();
   const main = shell(tab);
   const live = () => token === S.token;
   paintSubBanner(live);
@@ -419,8 +422,10 @@ function startPolling(main, live, fn, ms = POLL_MS) {
 
 async function viewOverview(main, _id, live) {
   const draw = async () => {
-    const o = await api('owner_overview', { p_company: S.company });
+    const [o, rev] = await Promise.all([api('owner_overview', { p_company: S.company }),
+      api('owner_revenue', { p_company: S.company }).catch(() => null)]);
     if (!live()) return;
+    o.revenue = rev;
     S.role = o.my_role;
     S.companyName = o.company.name;
     S.pending = o.follow_up.pending_students;
@@ -471,12 +476,61 @@ function overviewContent(o) {
       stat(O.overview.kpiAbsent, k.absent_today, 'i-calendar'),
       stat(O.overview.kpiDidNotBoard, k.not_boarded, 'i-alert', null, k.not_boarded ? 'warning' : ''))));
 
-  // 4. follow-up
-  out.push(listGroup({
-    header: O.overview.followUp,
-    rows: [listRow({ href: '#/company/students', iconName: 'i-child', title: O.overview.joinRequests, value: String(o.follow_up.pending_students) })],
-  }));
+  // 4. revenue (stage 8: replaces the «المدفوعات» tab; join requests are gone)
+  if (o.revenue) out.push(revenueSection(o.revenue));
   return out;
+}
+
+function revenueSection(r) {
+  const RV = t.added.revenue;
+  const owner = r.my_role === 'owner';
+  const stat = (label, value, iconName, meta = null, tone = '') => h('div', { class: 'stat' },
+    h('div', { class: 'stat__head' }, h('span', { class: 'stat__label' }, label),
+      h('span', { class: `stat__icon${tone ? ` stat__icon--${tone}` : ''}` }, icon(iconName))),
+    h('span', { class: 'stat__value num' }, value),
+    meta ? h('span', { class: 'stat__meta' }, meta) : null);
+  const showExpired = h('a', { class: 'btn btn--plain btn--sm', href: '#/company/students', 'data-expired-link': '' }, RV.showExpired, icon('i-chevron'));
+  showExpired.addEventListener('click', () => { Object.assign(S.filters, { sub: 'expired', status: 'active' }); });
+  const refunds = r.needs_refund.length ? h('div', { class: 'banner banner--warning', role: 'status', 'data-needs-refund': '' }, icon('i-alert'),
+    h('div', { class: 'banner__body' },
+      h('p', { class: 'banner__title' }, plural(r.needs_refund.length, OPAY.needsRefund)),
+      h('p', { class: 'banner__text' }, OPAY.needsRefundNote),
+      ...r.needs_refund.map((p) => h('div', { class: 'row row--between' },
+        h('span', { class: 'banner__text' }, `${p.student_name || '—'} · ${money(p.amount_halalas)}`),
+        owner ? button(RV.refundAction, { onclick: () => revenueRefundSheet(p) }) : null)))) : null;
+  const recent = r.recent.length ? table(RV.recent, [
+    { label: RV.colChild, primary: true }, { label: RV.colPackage }, { label: RV.colAmount, num: true }, { label: RV.colDate },
+  ], r.recent.map((x) => [
+    x.student_id ? h('a', { href: `#/company/students/${x.student_id}` }, x.student_name || '—') : (x.student_name || '—'),
+    x.package, h('span', { class: 'num' }, money(x.amount_halalas)), formatShortDate(x.paid_at),
+  ])) : h('div', { class: 'card' }, h('p', { class: 'text-secondary' }, RV.recentEmpty));
+  return h('section', { class: 'stack stack--sm', 'data-revenue': '' },
+    h('h3', { class: 'section-title' }, RV.title),
+    h('div', { class: 'stats' },
+      stat(RV.thisMonth, money(r.month_halalas), 'i-card', fill(RV.paidThisMonth, { n: r.paid_this_month })),
+      stat(RV.last30, money(r.last30_halalas), 'i-chart'),
+      stat(RV.active, String(r.active_subscriptions), 'i-check-circle'),
+      stat(RV.expired, String(r.expired_subscriptions), 'i-alert', r.expired_subscriptions ? showExpired : null, r.expired_subscriptions ? 'warning' : '')),
+    refunds,
+    h('h4', { class: 'text-headline' }, RV.recent),
+    recent);
+}
+
+/** The owner refunded in Tap; record it here (mark_payment_refunded, owner only, audited). */
+function revenueRefundSheet(p) {
+  const RV = t.added.revenue;
+  formSheet(fill(RV.refundTitle, { amount: money(p.amount_halalas) }), (form) => {
+    const note = field(RV.refundNoteLabel, textarea('', { maxlength: 200, rows: 2 }));
+    form.append(h('p', { class: 'text-subhead text-secondary' }, RV.refundNote), note.el);
+    return async () => {
+      const why = clean(note.control.value);
+      if (why.length < 2) { note.setError(t.errors.required); return false; }
+      await api('mark_payment_refunded', { p_payment: p.payment_id, p_note: why });
+      toast(OPAY.refunded);
+      refresh();
+      return true;
+    };
+  }, { submitLabel: RV.refundAction });
 }
 
 function progress(done, total) {
@@ -811,11 +865,15 @@ function cancelSheet(tr) {
 
 async function viewStudents(main, id, live) {
   if (id) return viewStudent(main, id, live);
-  const [list, setup] = await Promise.all([api('owner_students', { p_company: S.company }), loadSetup()]);
+  const [list, setup, subs] = await Promise.all([api('owner_students', { p_company: S.company }), loadSetup(),
+    api('owner_subscriptions', { p_company: S.company }).catch(() => [])]);
   if (!live()) return;
   setCompanyTitle();
   S.pending = list.filter((s) => s.status === 'pending').length;
   const f = S.filters;
+  const subOf = new Map(subs.map((x) => [x.student_id, x]));
+  const subSel = select([{ value: '', label: A.statusAll }, { value: 'expired', label: t.added.studentsFilter.expired }], f.sub,
+    { class: 'select select--sm', 'aria-label': t.added.childSub.section, 'data-filter': 'sub' });
 
   const search = h('input', { class: 'input input--sm search__input', type: 'search', placeholder: O.students.search, 'aria-label': O.students.search });
   search.value = f.q;
@@ -834,6 +892,7 @@ async function viewStudents(main, id, live) {
       && (!f.status || s.status === f.status)
       && (!f.school || s.school_id === f.school)
       && (!f.route || (f.route === '-' ? !s.route_id : s.route_id === f.route))
+      && (f.sub !== 'expired' || subOf.get(s.id)?.active === false)
       && (!q || s.full_name.includes(q) || s.board_code === q));
   };
   const draw = () => {
@@ -841,6 +900,7 @@ async function viewStudents(main, id, live) {
     f.school = schoolSel.value;
     f.route = routeSel.value;
     f.status = statusSel.value;
+    f.sub = subSel.value;
     const rows = filtered();
     count.textContent = fill(A.countOf, { n: rows.length, total: list.filter((s) => s.status !== 'pending').length });
     put(body, rows.length ? table(O.students.title, [
@@ -857,13 +917,9 @@ async function viewStudents(main, id, live) {
       button(A.open, { href: `#/company/students/${s.id}`, aria: fill(A.openFor, { name: s.full_name }) }),
     ])) : emptyState({ iconName: 'i-child', title: list.length ? A.noMatch : O.students.empty }));
   };
-  [schoolSel, routeSel, statusSel].forEach((el) => el.addEventListener('change', draw));
+  [schoolSel, routeSel, statusSel, subSel].forEach((el) => el.addEventListener('change', draw));
   search.addEventListener('input', draw);
 
-  const pending = list.filter((s) => s.status === 'pending');
-  // what the parent wrote (school, district, note, who asked); managers only, best effort
-  const asked = pending.length ? await api('owner_student_requests', { p_company: S.company }).catch(() => []) : [];
-  if (!live()) return;
   const print = button(A.printCards, { iconName: 'i-qr', onclick: () => {
     const rows = filtered().filter((s) => s.status === 'active' && s.board_code);
     if (!rows.length) { toast(A.noMatch, { danger: true }); return; }
@@ -873,47 +929,14 @@ async function viewStudents(main, id, live) {
   put(main, 
     pageHead(O.students.title, plural(list.filter((s) => s.status === 'active').length, A.studentsCount), [
       print, button(O.students.add, { kind: 'primary', iconName: 'i-plus', href: '#/company/students/new' })]),
-    pending.length ? requestsSection(pending, new Map(asked.map((r) => [r.student_id, r]))) : null,
     h('div', { class: 'filters', role: 'search' },
       h('div', { class: 'search' }, icon('i-search'), search),
-      h('div', { class: 'filters__group' }, schoolSel, routeSel, statusSel),
+      h('div', { class: 'filters__group' }, schoolSel, routeSel, statusSel, subSel),
       count),
     body);
   draw();
 }
 
-function requestsSection(pending, asked = new Map()) {
-  const R = t.added.ownerRequest;
-  return listGroup({
-    header: O.students.requests,
-    rows: pending.map((s) => {
-      const r = asked.get(s.id);
-      const ok = button(O.students.requestApprove, { kind: 'primary' });
-      const no = button(O.students.requestReject, { kind: 'danger-plain' });
-      ok.addEventListener('click', () => act(ok, async () => { await api('approve_student', { p_student: s.id }); toast(A.approved); refresh(); }));
-      no.addEventListener('click', async () => {
-        if (!await confirmDialog({ title: fill(A.rejectConfirm, { name: s.full_name }), confirm: O.students.requestReject, danger: true })) return;
-        // a parent's request is withdrawn and the parent told; an owner-made pending student is just set inactive
-        await act(no, async () => {
-          if (r) await api('reject_student_request', { p_student: s.id, p_reason: null });
-          else await api('set_student_status', { p_student: s.id, p_status: 'inactive' });
-          toast(A.rejected);
-          refresh();
-        });
-      });
-      const lines = r
-        ? [[r.school_name, r.district].filter(Boolean).join(' · '),
-          fill(R.from, { name: r.guardian_name || '—', relation: relationLabel(r.relation), phone: formatPhoneLocal(r.guardian_phone || '') }),
-          r.note ? fill(R.note, { note: r.note }) : null].filter(Boolean)
-        : [[s.school_name, s.grade].filter(Boolean).join(' · ') || '—'];
-      return h('div', { class: 'list-row list-row--tall', 'data-request': s.id },
-        h('span', { class: `avatar avatar--${avatarTone(s.id)}`, 'aria-hidden': 'true' }, s.full_name.charAt(0)),
-        h('span', { class: 'list-row__body' }, h('span', { class: 'list-row__title' }, s.full_name),
-          ...lines.map((l) => h('span', { class: 'list-row__subtitle' }, l))),
-        h('span', { class: 'cluster' }, ok, no));
-    }),
-  });
-}
 
 async function viewStudent(main, id, live) {
   const setup = await loadSetup();
@@ -1211,21 +1234,103 @@ async function viewRoutes(main, id, live) {
   setCompanyTitle();
   if (id) return viewRoute(main, id, setup);
   const routes = setup.routes;
+  S.openRoutes ||= new Set();
   put(main, 
     pageHead(O.routes.title, plural(routes.filter((r) => r.is_active).length, A.routesCount),
       [button(O.routes.add, { kind: 'primary', iconName: 'i-plus', href: '#/company/routes/new' })]),
-    routes.length ? table(O.routes.title, [
-      { label: A.routeName, primary: true }, { label: O.students.school }, { label: O.trips.bus }, { label: O.trips.driver },
-      { label: O.trips.attendant }, { label: A.times }, { label: O.routes.stops, num: true }, { label: t.common.students, num: true },
-      { label: A.cols.actions, actions: true, hidden: true },
-    ], routes.map((r) => [
-      h('a', { href: `#/company/routes/${r.id}` }, r.name, r.is_active ? null : ` (${A.statusArchived})`),
-      r.school_name, r.bus_label || '—', r.driver_name || '—', r.attendant_name || O.trips.noAttendant,
-      h('span', { class: 'num' }, [r.to_school_time, r.to_home_time].map((x) => x || '—').join(' · ')),
-      String(r.stops.length), String(r.students),
-      button(t.common.edit, { href: `#/company/routes/${r.id}`, aria: fill(A.openFor, { name: r.name }) }),
-    ])) : emptyState({ iconName: 'i-route', title: O.routes.empty,
-      action: setup.schools.length ? button(O.routes.add, { kind: 'primary', href: '#/company/routes/new', sm: false }) : h('p', { class: 'text-secondary' }, A.addSchoolFirst) }));
+    routes.length ? h('div', { class: 'stack stack--md', 'data-routes': '' }, ...routes.map((r) => routeBox(r, setup)))
+      : emptyState({ iconName: 'i-route', title: O.routes.empty,
+        action: setup.schools.length ? button(O.routes.add, { kind: 'primary', href: '#/company/routes/new', sm: false }) : h('p', { class: 'text-secondary' }, A.addSchoolFirst) }));
+}
+
+// one Leaflet map per open route; all destroyed when the view changes (routeOwner) or the box closes
+const routeMaps = new Map();
+function destroyRouteMaps() {
+  for (const m of routeMaps.values()) m.then((x) => x?.destroy()).catch(() => {});
+  routeMaps.clear();
+}
+
+/** «المسارات» (stage 8): a box per route, closed by default; the ^ button opens it (map + stops). */
+function routeBox(r, setup) {
+  const RM = t.added.routeMap;
+  const bodyId = `route-body-${r.id}`;
+  const chevron = upIcon(); // «^» while closed; turns over when open
+  chevron.style.transition = 'transform var(--duration-fast, 150ms) ease';
+  const toggle = h('button', { class: 'btn btn--plain btn--icon', type: 'button', 'aria-expanded': 'false', 'aria-controls': bodyId,
+    'aria-label': fill(RM.open, { name: r.name }), 'data-route-toggle': r.id }, chevron);
+  const body = h('div', { id: bodyId, class: 'stack stack--md', hidden: true });
+  const meta = [r.school_name, r.bus_label, plural(r.students, A.studentsCount)].filter(Boolean).join(' · ');
+  const box = h('section', { class: 'card card--lg stack stack--md', 'data-route': r.id },
+    h('div', { class: 'row' },
+      h('span', { class: 'list-row__icon list-row__icon--soft', 'aria-hidden': 'true' }, icon('i-route')),
+      h('div', { class: 'grow' },
+        h('h3', { class: 'text-headline' }, r.name, r.is_active ? null : ` (${A.statusArchived})`),
+        h('p', { class: 'text-subhead text-secondary' }, `${meta} · ${plural(r.stops.length, RM.stopsCount)}`)),
+      toggle),
+    body);
+
+  const close = () => {
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-label', fill(RM.open, { name: r.name }));
+    chevron.style.transform = 'rotate(180deg)';
+    body.hidden = true;
+    clear(body);
+    routeMaps.get(r.id)?.then((m) => m?.destroy()).catch(() => {});
+    routeMaps.delete(r.id);
+    S.openRoutes.delete(r.id);
+  };
+  const open = () => {
+    toggle.setAttribute('aria-expanded', 'true');
+    toggle.setAttribute('aria-label', fill(RM.close, { name: r.name }));
+    chevron.style.transform = 'rotate(0deg)';
+    body.hidden = false;
+    S.openRoutes.add(r.id);
+    fillRouteBody(r, setup, body);
+  };
+  toggle.addEventListener('click', () => (toggle.getAttribute('aria-expanded') === 'true' ? close() : open()));
+  if (S.openRoutes.has(r.id)) queueMicrotask(open);
+  return box;
+}
+
+function fillRouteBody(r, setup, body) {
+  const RM = t.added.routeMap;
+  const school = setup.schools.find((x) => x.id === r.school_id) || null;
+  const mapEl = h('div', { class: 'map-screen__map', 'data-route-map': r.id });
+  // a fixed-height box for the map (CSSOM; Design to replace with a .route-map class)
+  Object.assign(mapEl.style, { position: 'relative', inset: 'auto', blockSize: '280px', borderRadius: 'var(--radius-md)', overflow: 'hidden' });
+  const tilesNote = h('p', { class: 'text-footnote text-secondary', hidden: true }, RM.tilesFailed);
+  const pickBar = h('div', { class: 'banner', role: 'status', hidden: true });
+  let editor = null;
+  const mapP = createRouteMap(mapEl, {
+    label: fill(RM.mapLabel, { name: r.name }),
+    onTilesFailed: () => { tilesNote.hidden = false; },
+    onPick: (pos) => editor?.picked(pos),
+  }).catch(() => null);
+  routeMaps.set(r.id, mapP);
+  let fitted = false;
+  editor = stopsEditor(r, setup, {
+    onDraw: (stops) => mapP.then((m) => {
+      if (!m) return;
+      m.update({ stops, school });
+      if (!fitted) { fitted = true; m.invalidate(); m.fit(); }
+    }),
+    onPick: (name, cancel) => {
+      mapP.then((m) => m?.pick(!!name));
+      clear(pickBar);
+      pickBar.hidden = !name;
+      if (!name) return;
+      const stop = button(RM.cancelPick, { onclick: cancel });
+      pickBar.append(icon('i-locate'), h('div', { class: 'banner__body' }, h('p', { class: 'banner__text' }, fill(RM.tapMap, { name }))), stop);
+      mapEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    },
+  });
+  body.append(
+    mapEl, tilesNote, pickBar,
+    h('div', { class: 'row row--between' },
+      h('p', { class: 'text-subhead text-secondary' },
+        [r.driver_name, r.attendant_name, [r.to_school_time, r.to_home_time].filter(Boolean).join(' · ')].filter(Boolean).join(' · ') || '—'),
+      button(RM.editRoute, { href: `#/company/routes/${r.id}`, iconName: 'i-settings', aria: fill(A.openFor, { name: r.name }) })),
+    editor.el);
 }
 
 function viewRoute(main, id, setup) {
@@ -1279,8 +1384,10 @@ function viewRoute(main, id, setup) {
 }
 
 /** Ordered stops with move up / down (keyboard and screen-reader friendly), rename, add, remove. */
-function stopsEditor(r, setup) {
+function stopsEditor(r, setup, hooks = null) {
   let stops = r.stops.map((s) => ({ ...s }));
+  let picking = -1; // index of the stop whose location is being set on the map (route boxes only)
+  const RM = t.added.routeMap;
   let dirty = false;
   const list = h('ol', { class: 'list' });
   const saveBtn = h('button', { class: 'btn btn--primary', type: 'button', disabled: true }, A.saveOrder);
@@ -1302,18 +1409,31 @@ function stopsEditor(r, setup) {
         stops.splice(i, 1); mark(); draw();
       });
       const kids = (s.students || []).map((x) => x.full_name);
-      const row = h('li', {}, h('div', { class: 'list-row list-row--tall' },
+      let locate = null;
+      if (hooks) {
+        locate = h('button', { class: 'btn btn--plain btn--icon', type: 'button', 'aria-label': `${RM.setLocation}: ${s.name}`,
+          'aria-pressed': picking === i ? 'true' : 'false', 'data-locate': String(i) }, icon('i-locate'));
+        locate.addEventListener('click', () => startPick(picking === i ? -1 : i));
+      }
+      const row = h('li', { 'data-stop': String(i) }, h('div', { class: 'list-row list-row--tall' },
         h('span', { class: 'list-row__icon list-row__icon--soft num', 'aria-hidden': 'true' }, String(i + 1)),
         h('span', { class: 'list-row__body' },
           h('span', { class: 'list-row__title' }, s.name),
-          h('span', { class: 'list-row__subtitle' }, kids.length ? `${plural(kids.length, A.studentsCount)}: ${joinNames(kids)}` : A.noStudentsAtStop)),
-        h('span', { class: 'row' }, h('span', { class: 'stack' }, up, down), del)));
+          h('span', { class: 'list-row__subtitle' }, kids.length ? `${plural(kids.length, A.studentsCount)}: ${joinNames(kids)}` : A.noStudentsAtStop),
+          hooks && (s.lat == null || s.lng == null) ? h('span', { class: 'list-row__subtitle text-danger' }, RM.noLocation) : null),
+        h('span', { class: 'row' }, locate, h('span', { class: 'stack' }, up, down), del)));
       row.querySelector('.row').style.gap = 'var(--space-1)';
       row.querySelector('.stack').style.gap = '0';
       list.append(row);
       if (focusIdx === i) (focusDir === 'up' ? (up.disabled ? down : up) : (down.disabled ? up : down)).focus();
     });
     if (!stops.length) list.append(h('li', {}, h('div', { class: 'list-row' }, h('span', { class: 'list-row__body text-secondary' }, A.noStops))));
+    hooks?.onDraw(stops);
+  };
+  const startPick = (i) => {
+    picking = i;
+    hooks?.onPick(i >= 0 ? stops[i].name : null, () => startPick(-1));
+    draw();
   };
 
   const addName = input('', { maxlength: 80, placeholder: A.stopNamePlaceholder, 'aria-label': A.stopName });
@@ -1324,7 +1444,7 @@ function stopsEditor(r, setup) {
     stops.push({ id: null, name: n, lat: null, lng: null, students: [] });
     addName.value = '';
     mark();
-    draw();
+    if (hooks) startPick(stops.length - 1); else draw();
   });
   addName.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addBtn.click(); } });
 
@@ -1336,6 +1456,8 @@ function stopsEditor(r, setup) {
     stops = saved.map((s) => ({ ...s, students: (stops.find((x) => x.id === s.id) || {}).students || [] }));
     saveBtn.disabled = true;
     status.textContent = '';
+    picking = -1;
+    hooks?.onPick(null);
     draw();
     refresh();
   }));
@@ -1343,13 +1465,28 @@ function stopsEditor(r, setup) {
   // assign a child of this school to a stop
   const assign = assignToStop(r, setup);
   draw();
-  return h('div', { class: 'card card--lg stack stack--md' },
+  const el = h(hooks ? 'div' : 'div', { class: hooks ? 'stack stack--md' : 'card card--lg stack stack--md' },
     h('div', { class: 'row row--between' }, h('h3', { class: 'form-section__title' }, O.routes.stops)),
     h('p', { class: 'text-subhead text-secondary' }, A.reorderHint),
     list,
     h('div', { class: 'row' }, h('div', { class: 'grow' }, addName), addBtn),
     h('div', { class: 'cluster' }, saveBtn, status),
     assign);
+  if (!hooks) return el;
+  return {
+    el,
+    /** a tap on the map while setting a stop's location */
+    picked(pos) {
+      if (picking < 0) return;
+      if (!inSaudi(pos.lat, pos.lng)) { toast(RM.outside, { danger: true }); return; }
+      Object.assign(stops[picking], pos);
+      picking = -1;
+      hooks.onPick(null);
+      mark();
+      status.textContent = RM.located;
+      draw();
+    },
+  };
 }
 
 function assignToStop(r, setup) {
@@ -1705,6 +1842,58 @@ async function viewPayments(main, _id, live) {
       plans,
       h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-info'), h('span', {}, t.added.pay.vatIncluded))),
     owner ? null : h('p', { class: 'icon-line text-subhead text-secondary' }, icon('i-lock'), h('span', {}, AP.ownerOnly)));
+}
+
+/** «الإعدادات» › «الباقات»: the packages parents choose from (fee plans; owner edits). */
+function packagesCard(plans) {
+  const AP = OPAY;
+  const PK = t.added.packages;
+  const owner = isOwner();
+  const list = plans.length ? table(PK.title, [
+    { label: AP.planName, primary: true }, { label: AP.scope }, { label: AP.period }, { label: AP.cols.amount, num: true },
+    { label: A.cols.status }, owner ? { label: A.cols.actions, actions: true, hidden: true } : null,
+  ].filter(Boolean), plans.map((p) => {
+    const row = [p.name, planScope(p), p.period === 'term' ? AP.periodTerm : AP.periodMonth, money(p.amount_halalas), activeStatus(p.is_active)];
+    if (!owner) return row;
+    const toggle = button(p.is_active ? O.staff.deactivate : O.staff.activate, { kind: p.is_active ? 'danger-plain' : 'secondary' });
+    toggle.addEventListener('click', () => act(toggle, async () => {
+      await api('set_fee_plan_active', { p_plan: p.id, p_active: !p.is_active });
+      refresh();
+    }));
+    return [...row, h('div', { class: 'cluster' }, button(t.common.edit, { onclick: () => planSheet(p) }), toggle)];
+  })) : emptyState({ iconName: 'i-card', title: AP.plansEmpty });
+  return h('section', { class: 'card card--lg stack stack--md', 'data-packages': '' },
+    h('div', { class: 'row' }, h('h3', { class: 'form-section__title grow' }, PK.title),
+      owner ? button(PK.add, { iconName: 'i-plus', onclick: () => planSheet(null) }) : null),
+    h('p', { class: 'form-section__text' }, `${PK.text} ${PK.termNote}`),
+    list,
+    h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-info'), h('span', {}, t.added.pay.vatIncluded)));
+}
+
+/** «الحد الأعلى للطلاب» for the whole company (min with the platform plan's limit). */
+function studentCapCard(c) {
+  const SC = t.added.studentCap;
+  const usage = h('p', { class: 'text-title-3 weight-semibold num', 'data-cap-usage': '' },
+    c.effective ? fill(SC.usage, { n: c.used, max: c.effective }) : fill(SC.usageNoCap, { n: c.used }));
+  const cap = field(SC.label, input(c.cap ?? '', { inputmode: 'numeric', dir: 'ltr', class: 'input input--ltr', maxlength: 6, id: 'student-cap' }),
+    { hint: SC.hint, optional: true });
+  const save = button(t.common.save, { kind: 'primary', sm: false });
+  save.addEventListener('click', () => {
+    const v = normalizeDigits(cap.control.value).trim();
+    const n = v === '' ? null : Number(v);
+    cap.setError(null);
+    if (n !== null && (!Number.isInteger(n) || n < 1 || n > 100000)) { cap.setError(SC.invalid); return; }
+    act(save, async () => {
+      await api('set_student_cap', { p_company: S.company, p_cap: n });
+      toast(SC.saved);
+      refresh();
+    });
+  });
+  return h('section', { class: 'card card--lg stack stack--md', 'data-student-cap': '' },
+    h('h3', { class: 'form-section__title' }, SC.title),
+    usage,
+    c.plan_max ? h('p', { class: 'text-footnote text-secondary' }, fill(SC.planNote, { max: c.plan_max })) : null,
+    cap.el, h('div', {}, save));
 }
 
 function planSheet(p) {
@@ -2232,11 +2421,15 @@ async function viewSettings(main, _id, live) {
   });
   let sub = null;
   try { sub = await loadSub(true); } catch { /* the card is left out; settings still work */ }
+  const [pays, cap] = await Promise.all([api('owner_payments', { p_company: S.company }).catch(() => null),
+    api('company_student_cap', { p_company: S.company }).catch(() => null)]);
   if (!live()) return;
   put(main, 
     pageHead(O.settings.title),
     h('div', { class: 'stack stack--lg' },
       sub ? subscriptionCard(sub) : null,
+      cap ? studentCapCard(cap) : null,
+      pays ? packagesCard(pays.plans) : null,
       h('div', { class: 'card card--lg' }, h('section', { class: 'form-section' },
         h('h3', { class: 'form-section__title' }, A.settings.section), h('p', { class: 'form-section__text' }, A.settings.text), form))));
   paintSubBanner(live);

@@ -88,13 +88,13 @@ export async function viewPayments() {
 // ----------------------------------------------------------------- detail
 
 export async function viewInvoice(id, { note = null } = {}) {
-  const top = () => compactTopbar(P.detailTitle, { back: '#/parent/payments' });
+  const top = () => compactTopbar(P.detailTitle, { back: '#/parent' });
   render(top(), h('main', { class: 'page', 'aria-busy': 'true' }, skeletonCard()));
   let inv;
   try {
     inv = await ctx.rpc('my_invoice', { p_invoice: id });
   } catch (ex) {
-    ctx.renderFail(ex, () => viewInvoice(id), '#/parent/payments');
+    ctx.renderFail(ex, () => viewInvoice(id), '#/parent');
     return;
   }
   const kv = (label, value) => [h('dt', {}, label), h('dd', {}, value)];
@@ -199,7 +199,7 @@ export function viewPayReturn() {
   if (location.search.includes('tap_id')) {
     try { history.replaceState(null, '', `${location.pathname}${location.search.replace(/[?&]tap_id=[^&#]*/, '').replace(/^&/, '?')}${location.hash}`); } catch { /* ignore */ }
   }
-  if (!pid || !UUIDISH.test(pid)) { location.hash = '#/parent/payments'; return; }
+  if (!pid || !UUIDISH.test(pid)) { location.hash = '#/parent'; return; }
   const title = h('h1', { class: 'empty__title', tabindex: '-1' }, P.confirming);
   const text = h('p', { class: 'empty__text' }, P.confirmingBody);
   const iconWrap = h('span', { class: 'spinner', role: 'progressbar', 'aria-label': P.confirming });
@@ -216,7 +216,8 @@ export function viewPayReturn() {
     stopped = true;
     clearTimeout(timer);
     clear(actions);
-    const back = h('a', { class: 'btn btn--secondary btn--block', href: '#/parent/payments' }, P.backToInvoices);
+    // stage 8: no payments tab; back to the child (subscription + receipts) or Home
+    const back = h('a', { class: 'btn btn--secondary btn--block', href: st?.student_id ? `#/parent/child/${st.student_id}` : '#/parent' }, t.added.childSub.backHome);
     if (state === 'paid') {
       iconWrap.replaceWith(h('span', { class: 'empty__icon' }, icon('i-check')));
       title.textContent = P.paidTitle;
@@ -264,8 +265,8 @@ export function viewPayReturn() {
       if (decide(st)) return;
       if (!first && Date.now() - started > POLL_FOR_MS) { show('pending', st); return; }
     } catch (ex) {
-      if (ex?.code === 'not_found' || ex?.code === 'not_allowed') { location.hash = '#/parent/payments'; return; }
-      if (ex?.code === 'session_expired') { ctx.renderFail(ex, () => viewPayReturn(), '#/parent/payments'); return; }
+      if (ex?.code === 'not_found' || ex?.code === 'not_allowed') { location.hash = '#/parent'; return; }
+      if (ex?.code === 'session_expired') { ctx.renderFail(ex, () => viewPayReturn(), '#/parent'); return; }
       if (Date.now() - started > POLL_FOR_MS) { show('pending', {}); return; }
     }
     // after ~15 s ask pay-status once more (it re-fetches from Tap); otherwise read the DB row
@@ -278,7 +279,7 @@ export function viewPayReturn() {
 // ------------------------------------------------------- demo «Tap» page
 /** DEMO ONLY: stands in for Tap's hosted page on the local preview. Nothing is charged. */
 export function viewDemoTap() {
-  if (!ctx.demo()) { location.hash = '#/parent/payments'; return; }
+  if (!ctx.demo()) { location.hash = '#/parent'; return; }
   const pid = hashParam('pid');
   const go = (outcome) => async () => {
     await ctx.rpc('demo_tap_outcome', { p_payment: pid, p_outcome: outcome }).catch(() => {});

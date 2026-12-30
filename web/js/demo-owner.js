@@ -206,6 +206,11 @@ export function ownerRpcs({ W, fail, me }) {
   const tripOf = (w, tid) => w.trips.find((x) => x.trip_id === tid) || fail('not_found');
   const studentOf = (w, sid) => w.students.find((s) => s.id === sid) || fail('not_found');
   const ownerOnly = () => { if (myRole() !== 'owner') fail('not_found'); };
+  // stage 8: company student cap (default 50 in the demo), same check as app.enforce_growth()
+  const capCheck = (w) => {
+    const cap = 'studentCap' in w ? w.studentCap : 50;
+    if (cap != null && w.students.filter((s) => s.status === 'active').length >= cap) fail('student_cap');
+  };
   const audit = (w, action, entity) => w.audit.unshift({ at: new Date().toISOString(), action, entity, actor: me().full_name });
   const checkCrew = (w, uid, role) => {
     if (uid && !w.staff.some((m) => m.user_id === uid && m.role === role && m.is_active)) fail('invalid_crew');
@@ -477,6 +482,8 @@ export function ownerRpcs({ W, fail, me }) {
       const next = p_stops.map((e, i) => {
         const name = text(e.name, 80);
         if (!name) fail('invalid_input');
+        if ((e.lat == null) !== (e.lng == null)) fail('invalid_input');
+        if (e.lat != null && !(e.lat >= 16 && e.lat <= 32.5 && e.lng >= 34.4 && e.lng <= 55.7)) fail('invalid_input');
         if (e.id) {
           const st = r.stops.find((x) => x.id === e.id) || fail('invalid_input');
           return { ...st, seq: i + 1, name, lat: e.lat ?? null, lng: e.lng ?? null };
@@ -495,6 +502,7 @@ export function ownerRpcs({ W, fail, me }) {
       if (!name || name.length < 2 || (p_school && !school(w, p_school))) fail('invalid_input');
       const fields = { full_name: name, grade: text(p_grade, 30), school_id: p_school || null, home_stop_label: text(p_home_stop_label, 120) };
       if (p_student) { Object.assign(studentOf(w, p_student), fields); return p_student; }
+      capCheck(w);
       const s = { id: id('st'), status: 'active', board_code: String(500000 + Math.floor(Math.random() * 99999)), route_id: null, stop_id: null,
         direction: 'both', medical: null, medical_consent: false, created_at: new Date().toISOString(), ...fields };
       w.students.push(s);
@@ -505,6 +513,7 @@ export function ownerRpcs({ W, fail, me }) {
       const w = W();
       const s = studentOf(w, p_student);
       if (!['active', 'inactive'].includes(p_status)) fail('invalid_input');
+      if (p_status === 'active' && s.status !== 'active') capCheck(w);
       s.status = p_status;
       if (p_status === 'inactive') w.invites[s.id] = [];
     },
@@ -513,20 +522,6 @@ export function ownerRpcs({ W, fail, me }) {
       const s = studentOf(w, p_student);
       if (s.status === 'pending') s.status = 'active';
       if (w.requests) delete w.requests[p_student];
-    },
-    reject_student_request({ p_student }) {
-      const w = W();
-      const s = studentOf(w, p_student);
-      if (s.status !== 'pending') fail('not_found');
-      w.students = w.students.filter((x) => x.id !== p_student);
-      if (w.requests) delete w.requests[p_student];
-    },
-    owner_student_requests() {
-      const w = W();
-      return w.students.filter((s) => s.status === 'pending').map((s) => ({
-        student_id: s.id, full_name: s.full_name, school_name: w.requests?.[s.id]?.school_name || null, district: w.requests?.[s.id]?.district || null,
-        note: w.requests?.[s.id]?.note || null, guardian_name: w.requests?.[s.id]?.guardian_name || 'ولي أمر تجريبي', guardian_phone: '+966500000077',
-        relation: 'father', created_at: s.created_at || new Date().toISOString() }));
     },
     correct_trip_record({ p_trip, p_student, p_to, p_reason }) {
       const w = W();

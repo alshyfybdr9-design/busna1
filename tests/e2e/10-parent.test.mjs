@@ -104,51 +104,84 @@ test('sends a message to the company', async () => {
   await shot(parent.page, 'parent-a1-chat');
 });
 
-/** Click «ادفع», land on the (stubbed) Tap page, return the charge id. */
-async function startPayment(invoiceId) {
-  await go(parent, `#/parent/invoice/${invoiceId}`);
-  await parent.page.getByRole('button', { name: /^ادفع / }).click();
+const PLAN_TERM = 'ac000000-0000-4000-8000-000000000003'; // «باقة الفصل الدراسي» 950 ر.س (seed-demo)
+const paidUntil = async (id) => (await stack.query(`select paid_until::text d from public.students where id = $1`, [id]))[0].d;
+const addMonths = async (from, m) => (await stack.query(`select (greatest(app.today_riyadh(), coalesce($1::date, app.today_riyadh())) + make_interval(months => $2))::date::text d`, [from, m]))[0].d;
+
+/** Open the packages sheet from a red «تجديد الاشتراك», choose a package, pay; returns the mock Tap charge id. */
+async function startRenewal(from, studentId, planName) {
+  if (from === 'home') {
+    await go(parent, '#/parent');
+    await parent.page.locator(`button[data-renew="${studentId}"]`).click();
+  } else {
+    await go(parent, `#/parent/child/${studentId}`);
+    await parent.page.locator(`[data-child-sub] button[data-renew="${studentId}"]`).click();
+  }
+  const sheet = dialog(parent);
+  await sheet.getByText(planName).click();
+  await sheet.getByRole('button', { name: /^ادفع / }).click();
   await parent.page.waitForURL(/^https:\/\/checkout\.tap\.company\/mock\//, { timeout: 15000 });
   return parent.page.url().split('/').pop();
 }
 
-test('pays an invoice: paid only after Tap confirms (webhook)', async () => {
-  const charge = await startPayment(IDS.invSaraJan);
-  // Tap has not captured yet: coming back must not say paid
-  const back = await stack.tap(`control/${charge}`, {});
-  await parent.page.goto(back.redirect);
-  await parent.page.getByRole('heading', { name: /الدفع قيد التأكيد|جاري تأكيد الدفع/ }).waitFor();
-  await parent.page.waitForTimeout(3000);
-  assert.doesNotMatch(await mainText(parent.page), /(^|\n)تم الدفع/);
-  let inv = await stack.query(`select status from public.fee_invoices where id = $1`, [IDS.invSaraJan]);
-  assert.equal(inv[0].status, 'due');
-  // Tap captures and sends its signed webhook → the server re-fetches the charge and marks it paid
-  const res = await stack.tap(`control/${charge}`, { status: 'CAPTURED', webhook: true });
-  assert.equal(res.webhook.status, 200);
-  inv = await stack.query(`select status from public.fee_invoices where id = $1`, [IDS.invSaraJan]);
-  assert.equal(inv[0].status, 'paid');
-  await parent.page.goto(back.redirect);
-  await parent.page.getByRole('heading', { name: 'تم الدفع' }).waitFor({ timeout: 15000 });
-  await shot(parent.page, 'parent-a1-paid');
+test('no «الإشعارات» or «المدفوعات» tab; red «تجديد الاشتراك» only on the child without an active subscription', async () => {
+  await go(parent, '#/parent');
+  const tabs = await parent.page.locator('.tabbar__item').allInnerTexts();
+  assert.ok(!tabs.some((x) => /الإشعارات|المدفوعات/.test(x)), tabs.join('|'));
+  assert.equal(await parent.page.locator(`.btn--danger[data-renew="${IDS.omar}"]`).count(), 1);
+  assert.equal(await parent.page.locator(`[data-renew="${IDS.sara}"]`).count(), 0);
+  await shot(parent.page, 'parent-a1-home-renew');
+  await go(parent, `#/parent/child/${IDS.sara}`);
+  await parent.page.getByText(/الاشتراك ساري لين/).waitFor();
+  await parent.page.getByText('الاشتراك والإيصالات').waitFor();
 });
 
-test('pays an invoice: the return page confirms with Tap itself (no webhook)', async () => {
-  const charge = await startPayment(IDS.invOmarJan);
-  const res = await stack.tap(`control/${charge}`, { status: 'CAPTURED' });
-  await parent.page.goto(res.redirect);
-  await parent.page.getByRole('heading', { name: 'تم الدفع' }).waitFor({ timeout: 15000 });
-  const inv = await stack.query(`select status from public.fee_invoices where id = $1`, [IDS.invOmarJan]);
-  assert.equal(inv[0].status, 'paid');
-});
-
-test('a declined charge never shows paid', async () => {
-  const charge = await startPayment(IDS.invOmarDec);
+test('renewal: a declined charge never extends the subscription', async () => {
+  const before = await paidUntil(IDS.omar);
+  const charge = await startRenewal('home', IDS.omar, 'رسوم النقل الشهرية');
   const res = await stack.tap(`control/${charge}`, { status: 'DECLINED', webhook: true });
   await parent.page.goto(res.redirect);
   await parent.page.getByRole('heading', { name: 'ما تم الدفع' }).waitFor({ timeout: 15000 });
-  assert.doesNotMatch(await mainText(parent.page), /(^|\n)تم الدفع/);
-  const inv = await stack.query(`select status from public.fee_invoices where id = $1`, [IDS.invOmarDec]);
-  assert.notEqual(inv[0].status, 'paid');
+  assert.equal(await paidUntil(IDS.omar), before);
+});
+
+test('renewal for عمر: packages sheet → Tap → webhook → paid_until extended; the red button goes', async () => {
+  const before = await paidUntil(IDS.omar);
+  await go(parent, '#/parent');
+  await parent.page.locator(`button[data-renew="${IDS.omar}"]`).click();
+  const sheet = dialog(parent);
+  await sheet.getByText('باقة الفصل الدراسي').waitFor();
+  assert.doesNotMatch(await sheet.innerText(), /مسار حي الياسمين/); // a route-A2 package does not apply to عمر
+  await shot(parent.page, 'parent-a1-packages');
+  await sheet.getByRole('button', { name: /إغلاق|close/i }).first().click().catch(() => parent.page.keyboard.press('Escape'));
+  const charge = await startRenewal('home', IDS.omar, 'باقة الفصل الدراسي');
+  // not captured yet: coming back must not say paid
+  const back = await stack.tap(`control/${charge}`, {});
+  await parent.page.goto(back.redirect);
+  await parent.page.getByRole('heading', { name: /الدفع قيد التأكيد|جاري تأكيد الدفع/ }).waitFor();
+  assert.equal(await paidUntil(IDS.omar), before);
+  const res = await stack.tap(`control/${charge}`, { status: 'CAPTURED', webhook: true });
+  assert.equal(res.webhook.status, 200);
+  const inv = await stack.query(`select amount_halalas, status from public.fee_invoices where student_id = $1 and sub_months = 3 and status = 'paid'`, [IDS.omar]);
+  assert.deepEqual(inv.map((x) => x.amount_halalas), [95000]); // amount from the package, server-side
+  assert.equal(await paidUntil(IDS.omar), await addMonths(before, 3));
+  await parent.page.goto(back.redirect);
+  await parent.page.getByRole('heading', { name: 'تم الدفع' }).waitFor({ timeout: 15000 });
+  await go(parent, '#/parent');
+  assert.equal(await parent.page.locator(`[data-renew="${IDS.omar}"]`).count(), 0);
+  await go(parent, `#/parent/child/${IDS.omar}`);
+  await parent.page.getByText(/الاشتراك ساري لين/).waitFor();
+  await parent.page.getByText('باقة الفصل الدراسي').first().waitFor(); // the receipt
+  await shot(parent.page, 'parent-a1-child-subscription');
+});
+
+test('early renewal for سارة from the child page: the return page confirms with Tap itself (no webhook); extends from her end date', async () => {
+  const before = await paidUntil(IDS.sara);
+  const charge = await startRenewal('child', IDS.sara, 'رسوم النقل الشهرية');
+  const res = await stack.tap(`control/${charge}`, { status: 'CAPTURED' });
+  await parent.page.goto(res.redirect);
+  await parent.page.getByRole('heading', { name: 'تم الدفع' }).waitFor({ timeout: 15000 });
+  assert.equal(await paidUntil(IDS.sara), await addMonths(before, 1));
 });
 
 test('P-05: asks for a copy of the data (status shown); deletion waits while an invoice is unpaid', async () => {
@@ -172,7 +205,7 @@ test("other families' and company B's pages are not reachable by URL", async () 
     await go(parent, hash);
     await parent.page.waitForTimeout(400);
   }
-  for (const hash of ['#/parent', '#/parent/notifications', '#/parent/payments', '#/parent/messages', '#/parent/settings', `#/parent/child/${IDS.sara}`,
+  for (const hash of ['#/parent', '#/parent/notifications', '#/parent/messages', '#/parent/settings', `#/parent/child/${IDS.sara}`,
     `#/parent/history/${IDS.omar}`]) {
     await go(parent, hash);
   }
