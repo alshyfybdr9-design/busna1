@@ -216,10 +216,22 @@ test('F-3: with another child still on board the trip stays blocked', () => with
   await db.rpc(IDS.driverA, 'start_trip', { p_trip: trip });
   await board(db, trip, IDS.sara);
   await board(db, trip, IDS.omar);
+  // N-5: only a blocked trip is resolved here
+  await assert.rejects(db.rpc(IDS.ownerA, 'resolve_blocked_trip', { p_trip: trip, p_student: IDS.sara, p_resolution: 'returned_to_office' }),
+    pgError('trip_not_blocked'));
   await db.rpc(IDS.driverA, 'end_trip', { p_trip: trip });
-  const r = await db.rpc(IDS.ownerA, 'resolve_blocked_trip', { p_trip: trip, p_student: IDS.sara,
-    p_resolution: 'handed_to_guardian_at_office', p_note: 'أبو سارة استلمها من المكتب' });
+  // N-5: collected at the office = a linked guardian or listed receiver of THIS child, never free text
+  const [g1] = await db.admin(`select id from public.guardians where user_id = $1`, [IDS.parentA1]);
+  const [g2] = await db.admin(`select id from public.guardians where user_id = $1`, [IDS.parentA2]);
+  const office = { p_trip: trip, p_student: IDS.sara, p_resolution: 'handed_to_guardian_at_office' };
+  await assert.rejects(db.rpc(IDS.ownerA, 'resolve_blocked_trip', { ...office, p_note: 'أبو سارة استلمها' }), pgError('invalid_input'));
+  await assert.rejects(db.rpc(IDS.ownerA, 'resolve_blocked_trip', { ...office, p_guardian: g2.id }), pgError('receiver_not_authorized'));
+  await assert.rejects(db.rpc(IDS.ownerA, 'resolve_blocked_trip', { ...office, p_receiver: IDS.khaledReceiver, p_student: IDS.omar }),
+    pgError('receiver_not_authorized'));
+  const r = await db.rpc(IDS.ownerA, 'resolve_blocked_trip', { ...office, p_guardian: g1.id, p_note: 'من المكتب' });
   assert.equal(r.trip_status, 'blocked');
+  const row = await childRow(db, trip, IDS.sara);
+  assert.deepEqual([row.resolution, row.handed_to_guardian_id, row.handed_to_name], ['handed_to_guardian_at_office', g1.id, 'أبو سارة']);
   const [a] = await db.admin(`select data from public.alerts where trip_id = $1 and kind = 'child_left_onboard' and resolved_at is null`, [trip]);
   assert.deepEqual(a.data.students.map((s) => s.student_id), [IDS.omar]);
 }));

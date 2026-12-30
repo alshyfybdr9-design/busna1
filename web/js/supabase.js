@@ -111,6 +111,26 @@ function realBackend(client) {
       if (res.error) throw mapRpcError(res.error);
       return res.data;
     },
+
+    /** Edge functions (pay-create, pay-status): the user's JWT goes along; errors are { error: code }. */
+    async functions(name, body = {}) {
+      let res;
+      try {
+        res = await client.functions.invoke(name, { body });
+      } catch {
+        throw new ApiError('network');
+      }
+      if (res.error) {
+        let code = 'unknown';
+        try {
+          const j = await res.error.context?.json?.();
+          if (j && DB_CODE.test(j.error || '')) code = j.error;
+        } catch { /* no JSON body */ }
+        if (code === 'unknown' && /fetch|network/i.test(String(res.error.message || ''))) code = 'network';
+        throw new ApiError(code);
+      }
+      return res.data;
+    },
   };
 }
 
@@ -123,7 +143,7 @@ export function demoRequested() {
 
 let backendPromise = null;
 
-/** Resolves to the backend: { mode, sendOtp, verifyOtp, getSession, onAuthChange, signOut, rpc }. */
+/** Resolves to the backend: { mode, sendOtp, verifyOtp, getSession, onAuthChange, signOut, rpc, functions }. */
 export function getBackend() {
   if (!backendPromise) {
     backendPromise = (async () => {

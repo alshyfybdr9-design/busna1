@@ -37,6 +37,10 @@ grant usage on schema auth to anon, authenticated, service_role;
 create table if not exists auth.users (
   id                 uuid primary key default gen_random_uuid(),
   phone              text unique,           -- Supabase stores E.164 without '+', e.g. 966501234567
+  -- Supabase sets this when the OTP is VERIFIED (the row itself is created when an OTP is only
+  -- requested). Rows inserted by local tests/seed stand for users who signed in, so the default
+  -- here is now(); tests that model an unverified phone insert null explicitly.
+  phone_confirmed_at timestamptz default now(),
   email              text unique,
   raw_app_meta_data  jsonb not null default '{}'::jsonb,
   raw_user_meta_data jsonb not null default '{}'::jsonb,

@@ -120,6 +120,12 @@ export function errorText(err) {
     case 'trip_not_planned': return A.tripNotPlanned;
     case 'invite_key_missing': return A.inviteKeyMissing;
     case 'trip_canceled': return A.tripCanceled;
+    case 'trip_not_blocked': return A.tripNotBlocked;
+    case 'invoice_not_payable': return A.invoiceNotPayable;
+    case 'payment_pending': return A.paymentPending;
+    case 'tap_key_missing':
+    case 'pay_unavailable': return A.payUnavailable;
+    case 'discount_too_big': return A.discountTooBig;
     default: return t.errors.generic;
   }
 }

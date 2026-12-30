@@ -18,6 +18,15 @@ export const IDS = {
   attendantB: 'b3000000-0000-4000-8000-000000000001',
   parentB1: 'b4000000-0000-4000-8000-000000000001', // يوسف
   sara: 'a5000000-0000-4000-8000-000000000001',
+  // stage 4 seed: fee plan for everyone in A; invoices (Dec: سارة paid, عمر overdue; Jan: سارة, عمر, لينا due)
+  planA: 'ac000000-0000-4000-8000-000000000001',
+  planA2: 'ac000000-0000-4000-8000-000000000002',
+  invSaraDec: 'ad000000-0000-4000-8000-000000000001',
+  invOmarDec: 'ad000000-0000-4000-8000-000000000002',
+  invSaraJan: 'ad000000-0000-4000-8000-000000000003',
+  invOmarJan: 'ad000000-0000-4000-8000-000000000004',
+  invLinaJan: 'ad000000-0000-4000-8000-000000000005',
+  invYousefJan: 'bd000000-0000-4000-8000-000000000001',
   omar: 'a5000000-0000-4000-8000-000000000002',
   lina: 'a5000000-0000-4000-8000-000000000003',
   yousef: 'b5000000-0000-4000-8000-000000000001',
@@ -47,15 +56,16 @@ class Db {
     return (await this.client.query(sql, params)).rows;
   }
 
-  /** Run SQL as a signed-in user (role authenticated) or as anon (uid = null). */
+  /** Run SQL as a signed-in user (role authenticated), as anon (uid = null) or as 'service_role'. */
   async as(uid, sql, params = []) {
     const sp = `sp_${++this.n}`;
     const c = this.client;
     await c.query(`savepoint ${sp}`);
     try {
-      const claims = uid ? { sub: uid, role: 'authenticated' } : { role: 'anon' };
+      const service = uid === 'service_role';
+      const claims = service ? { role: 'service_role' } : uid ? { sub: uid, role: 'authenticated' } : { role: 'anon' };
       await c.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims)]);
-      await c.query(uid ? 'set local role authenticated' : 'set local role anon');
+      await c.query(service ? 'set local role service_role' : uid ? 'set local role authenticated' : 'set local role anon');
       const res = await c.query(sql, params);
       await c.query('reset role');
       await c.query(`select set_config('request.jwt.claims', '', true)`);
@@ -83,6 +93,11 @@ class Db {
     });
     const rows = await this.as(uid, `select public.${fn}(${call}) as r`, values);
     return rows[0].r;
+  }
+
+  /** Call public.<fn>(named args) as service_role (what the edge functions do with the service key). */
+  async service(fn, args = {}) {
+    return this.rpc('service_role', fn, args);
   }
 
   /** Today's trip id for a route + direction (creates today's trips if the seed was from another day). */

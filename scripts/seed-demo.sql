@@ -129,3 +129,39 @@ begin
   perform app.generate_trips('a0000000-0000-4000-8000-000000000001', app.today_riyadh(), true);
   perform app.generate_trips('b0000000-0000-4000-8000-000000000001', app.today_riyadh(), true);
 end $$;
+
+-- ------------------------------------------------------------------ stage 4: fees (made up)
+-- Company A: a monthly fee for everyone and a term fee for one route. December: سارة paid (a local
+-- fake charge id, no real Tap), عمر overdue. January: due for the three children. Company B: one due.
+insert into public.fee_plans(id, company_id, name, school_id, route_id, period, amount_halalas) values
+  ('ac000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'رسوم النقل الشهرية', null, null, 'month', 35000),
+  ('ac000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000001', 'رسوم الفصل - مسار حي الياسمين', null,
+   'aa000000-0000-4000-8000-000000000002', 'term', 120000),
+  ('bc000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000001', 'رسوم النقل', null, null, 'month', 30000);
+
+insert into public.fee_invoices(id, company_id, student_id, title, amount_halalas, subtotal_halalas, plan_id, period, due_on, created_at) values
+  ('ad000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'a5000000-0000-4000-8000-000000000001',
+   'رسوم النقل الشهرية', 35000, 35000, 'ac000000-0000-4000-8000-000000000001', 'ديسمبر 2026', app.today_riyadh() - 20, now() - interval '30 days'),
+  ('ad000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000001', 'a5000000-0000-4000-8000-000000000002',
+   'رسوم النقل الشهرية', 35000, 35000, 'ac000000-0000-4000-8000-000000000001', 'ديسمبر 2026', app.today_riyadh() - 20, now() - interval '30 days'),
+  ('ad000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000001', 'a5000000-0000-4000-8000-000000000001',
+   'رسوم النقل الشهرية', 35000, 35000, 'ac000000-0000-4000-8000-000000000001', 'يناير 2027', app.today_riyadh() + 10, now() - interval '1 day'),
+  ('ad000000-0000-4000-8000-000000000004', 'a0000000-0000-4000-8000-000000000001', 'a5000000-0000-4000-8000-000000000002',
+   'رسوم النقل الشهرية', 35000, 35000, 'ac000000-0000-4000-8000-000000000001', 'يناير 2027', app.today_riyadh() + 10, now() - interval '1 day'),
+  ('ad000000-0000-4000-8000-000000000005', 'a0000000-0000-4000-8000-000000000001', 'a5000000-0000-4000-8000-000000000003',
+   'رسوم النقل الشهرية', 35000, 35000, 'ac000000-0000-4000-8000-000000000001', 'يناير 2027', app.today_riyadh() + 10, now() - interval '1 day'),
+  ('bd000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000001', 'b5000000-0000-4000-8000-000000000001',
+   'رسوم النقل', 30000, 30000, 'bc000000-0000-4000-8000-000000000001', 'يناير 2027', app.today_riyadh() + 10, now() - interval '1 day');
+
+insert into public.payments(company_id, invoice_id, guardian_id, amount_halalas, tap_charge_id, tap_reference, tap_status, status, verified_at)
+values ('a0000000-0000-4000-8000-000000000001', 'ad000000-0000-4000-8000-000000000001', 'a6000000-0000-4000-8000-000000000001',
+        35000, 'chg_LOCALSEED0001', 'LOCAL-0001', 'CAPTURED', 'captured', now() - interval '25 days');
+update public.fee_invoices set status = 'paid', paid_at = now() - interval '25 days'
+ where id = 'ad000000-0000-4000-8000-000000000001';
+
+-- Each company's own Tap key lives in Vault as tap_secret_<company_id>. LOCAL FAKE values only: the
+-- local tests talk to a mock Tap server, never to Tap.
+insert into vault.secrets(name, secret, description) values
+  ('tap_secret_a0000000-0000-4000-8000-000000000001', 'local-fake-tap-key-company-a', 'LOCAL DEV ONLY, not a Tap key'),
+  ('tap_secret_b0000000-0000-4000-8000-000000000001', 'local-fake-tap-key-company-b', 'LOCAL DEV ONLY, not a Tap key')
+on conflict (name) do nothing;

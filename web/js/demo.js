@@ -13,10 +13,12 @@
 //              trip) · 0500000111 company staff (same company) · 0500000001 platform owner
 //   0500000102 driver: a running way-home trip (some children handed over, one on board, one absent)
 //              and a to-school trip later today · 0500000104 attendant on the same running trip
+//   0500000120 a phone the company invited as driver: the invite card shows after sign-in (accept/decline)
 //   any other number = new parent (name → consent → link with code 12345678)
 // =============================================================================
 
 import { buildOwnerWorld, ownerRpcs } from './demo-owner.js';
+import { buildParentPay, parentPayRpcs, buildOwnerPay, ownerPayRpcs } from './demo-pay.js';
 
 const KEY = 'busna.demo.session';
 const MIN = 60_000;
@@ -133,12 +135,15 @@ function buildWorld(phone) {
     n('dropped', omar, (Date.now() - Date.parse(at(y, '13:32'))) / MIN, { direction: 'to_home', at: at(y, '13:32'), receiver_name: me.full_name, receiver_relation: 'father' }, true, 'to_home');
     n('announcement', null, (Date.now() - Date.parse(at(addDays(today, -2), '18:05'))) / MIN,
       { text: 'يوم الخميس الجاي الانصراف الساعة 11:30 بسبب الاختبارات، ورحلة العودة تتقدم.' }, true);
+    n('invoice_issued', sara, 3 * 24 * 60, { invoice_id: 'demo-inv-3',
+      period: new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { timeZone: 'Asia/Riyadh', month: 'long', year: 'numeric' }).format(new Date()), amount_halalas: 35000, due_on: addDays(today, 10) }, true);
   }
 
   return {
     person,
     children: isFamily ? [sara, omar] : [],
     notifications,
+    pay: isFamily ? buildParentPay(COMPANY) : { invoices: [], payments: [] },
     history: isFamily ? { [sara.id]: buildHistory(sara, me), [omar.id]: buildHistory(omar, me) } : {},
     invites: { '12345678': { id: 'demo-lama', full_name: 'لمى محمد العتيبي', school_name: SCHOOL_GIRLS.name } },
   };
@@ -625,6 +630,40 @@ export function createDemoBackend(ApiError) {
     rpcs[name] = crewFn ? (args) => (PEOPLE[read().phone]?.home === 'company' ? fn(args) : crewFn(args)) : fn;
   }
 
+  // stage 4: payments. Parent invoices + the stand-in Tap page; the company's «المدفوعات» tab
+  const parentPay = parentPayRpcs({
+    P: () => W().pay, fail,
+    notify: (kind, data, studentId) => {
+      const c = W().children.find((x) => x.id === studentId);
+      W().notifications.push({ id: uid(), kind, data, created_at: iso(0), read_at: null, student_id: studentId,
+        student_name: c ? c.full_name : null, trip_id: null, direction: null, company_name: COMPANY.name });
+    },
+  });
+  Object.assign(rpcs, parentPay.rpcs);
+  let ownerPayWorld = null;
+  const owPay = ownerPayRpcs({ W: () => { meOwner(); return OW(); }, PW: () => { if (!ownerPayWorld) ownerPayWorld = buildOwnerPay(OW()); return ownerPayWorld; },
+    fail, me: meOwner });
+  Object.assign(rpcs, owPay);
+  const edge = parentPay.functions;
+
+  // N-1: 0500000120 was invited as a driver; the invite shows after sign-in until accepted or declined
+  let inviteState = 'open';
+  const INVITED = '+966500000120';
+  rpcs.my_staff_invites = () => (read().phone === INVITED && inviteState === 'open'
+    ? [{ id: 'demo-si-me', company_id: COMPANY.id, company_name: COMPANY.name, role: 'driver', full_name: 'بدر الشهري', expires_at: iso(6 * 24 * 60 * MIN) }]
+    : []);
+  rpcs.accept_staff_invite = ({ p_invite }) => {
+    if (read().phone !== INVITED || p_invite !== 'demo-si-me' || inviteState !== 'open') fail('not_found');
+    inviteState = 'accepted';
+    PEOPLE[INVITED] = { home: 'crew', memberships: [{ company_id: COMPANY.id, company_name: COMPANY.name, role: 'driver', full_name: 'بدر الشهري' }] };
+    return { ok: true, company_id: COMPANY.id, role: 'driver', member_id: 'demo-m-me' };
+  };
+  rpcs.decline_staff_invite = ({ p_invite }) => {
+    if (read().phone !== INVITED || p_invite !== 'demo-si-me' || inviteState !== 'open') fail('not_found');
+    inviteState = 'declined';
+    return { ok: true };
+  };
+
   return {
     mode: 'demo',
 
@@ -641,6 +680,7 @@ export function createDemoBackend(ApiError) {
       sessionStorage.setItem(KEY, JSON.stringify(session));
       world = null;
       ownerWorld = null;
+      ownerPayWorld = null;
       emit('SIGNED_IN', session);
       return session;
     },
@@ -665,6 +705,16 @@ export function createDemoBackend(ApiError) {
       const fn = rpcs[name];
       if (!fn) throw new ApiError('not_found');
       return structuredClone(fn(args));
+    },
+
+    /** Edge functions (pay-create / pay-status): the demo answers locally; nothing goes to Tap. */
+    async functions(name, body = {}) {
+      await wait(400);
+      if (!navigator.onLine) throw new ApiError('network');
+      if (!read()) throw new ApiError('session_expired');
+      const fn = edge[name];
+      if (!fn) throw new ApiError('not_found');
+      return structuredClone(fn(body));
     },
   };
 }

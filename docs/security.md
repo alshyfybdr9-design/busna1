@@ -175,7 +175,7 @@ Nobody on the team touches the real project. The owner does each of these and ti
 - [ ] Auth → Disable "Allow new users to sign up" for staff flows if invitation-only is used; enable SMS geo-restriction to `+966` if available.
 - [ ] Auth → Site URL and Redirect URLs: only the production domain.
 - [ ] API → Exposed schemas: `public` only (not `private`, `vault`, `auth`).
-- [ ] Database → **Vault**: create secret `medical_key` (random 32+ bytes). Never paste it in chat or repo.
+- [ ] Database → **Vault**: create secrets `medical_key` and `invite_key` (each random 32+ bytes). Never paste them in chat or repo. Without `invite_key` no parent invite code can be created or claimed.
 - [ ] Edge Functions → Secrets: `TAP_SECRET_KEY`, `TAP_WEBHOOK_SECRET` (if distinct). Never in repo.
 - [ ] **Never** use the `service_role` key in the browser, in `config.js`, or in any HTML/JS file.
 - [ ] Database → Network restrictions / SSL enforcement on; database password strong and stored only in a password manager.
@@ -228,53 +228,91 @@ Requires the local database `busna_schools` created by `scripts/db-reset.sh` (Co
 
 ## 7. Findings
 
-Review of `supabase/migrations/20261229000100..001000`, `supabase/local/00_supabase_stub.sql`, `scripts/db-reset.sh`, `scripts/seed-demo.sql`, `web/index.html`, `web/sw.js`, `web/config.example.js` (stage 1, 2026-12-29).
-Test run: `cd tests/security && npm test` → **104 tests, 104 pass, 0 fail** on `busna_schools` (seeded) and on a fresh `db-reset.sh --seed` build.
+### Round 2 (stages 2, 3a, 3b): 2026-12-30
+I reviewed migrations `20261230000100_parent_screens.sql`, `20261230000200_crew_screens.sql` and `20261230000300_owner_dashboard.sql`. In the PWA I reviewed `web/js/{app,parent,crew,queue,owner,qr,demo-owner,supabase}.js`, `web/sw.js` and `web/index.html`. Payments migrations were out of scope for this round.
+Test run after a fresh `npm run db:reset` (with the seed): `cd tests/security && npm test` gives **128 tests: 125 pass, 3 fail**. The 3 failures are the new findings N-1, N-2 and N-3 below.
+New tests: `11-stage3.test.mjs` (19 tests) and 5 more in `09-frontend.test.mjs`.
 
-### 7.1 Fixed during stage 1 (found by these tests, fixed by the Code team, now regression-tested)
+#### 7.0 Claimed fixes: verification
 
-| Sev | Finding | Where (at the time) | Test |
+| ID | Claim | Verdict | Evidence |
 |---|---|---|---|
-| High | Per-schema `alter default privileges ... revoke execute from public` does not remove Postgres' **global** PUBLIC EXECUTE default, so every function added later (e.g. stage-3 payment RPCs) would be callable by `anon`. Fixed with a global `alter default privileges revoke execute on functions from public`. | `20261229000100_foundation.sql:21` | 03 "a NEW function created later…" |
-| High | Handover on the way home accepted any free-text receiver name (only audit-logged). Now only a listed receiver or linked guardian; otherwise `report_handover_problem` keeps the child on board and alerts the company. | `20261229000800_fn_crew.sql:152-176, 215-236` | 05 R-31 tests |
-| High | Anyone knowing a company's 6-char join code could create a guardian row (`add_child`) and read company announcements/schools. Replaced by one-time 8-digit invites bound to the guardian's phone, hashed, 7-day expiry, rate-limited, no oracle. | `20261229000300_students.sql:85-110`, `…0700_fn_parent.sql:206-305` | 02 invite tests |
-| Medium | Staff role could read medical notes (brief rule 5: crew + owner only). Now owner + crew of today's trip only. | `…0800_fn_crew.sql:581` | 06 "staff role…" |
-| Medium | `track_child` ignored the guardian's `location_sharing` consent. Now required per guardian. | `…0700_fn_parent.sql:518-524` | 04 R-21 consent |
-| Medium | A captured payment could be recorded for any amount. Trigger `app.check_payment` now enforces invoice amount/currency/guardian. | `…0500_comms_payments_logs.sql:114-133` | 07 R-70 |
+| F-3 | Owner-only, audited exit from a blocked trip | **Fixed** | `public.resolve_blocked_trip` (`20261230000200_crew_screens.sql:464-545`). Tested: refused for staff, driver, attendant, parent, other owner and platform admin (`not_found`). It needs a name for "handed at office", writes audit `trip.resolve`, sends the parents a `resolved` notification, closes the alerts and completes the blocked trip. |
+| F-4 | Server time for start/end; clamped offline times | **Fixed** | `…0200_crew_screens.sql:112-132`. Tested: `started_at` is server time even when the device claims 5 h earlier; a board claimed 90 min before start is stored at or after `started_at`; a device time ahead of the server is stored as no later than now. |
+| F-6 | Crew must be an active member with that role in the same company | **Fixed** | `app.check_crew` (`…0300_owner_dashboard.sql:90-102`), used in `save_route` and `assign_trip`. Tested with another company's driver, a parent, and an attendant put in the driver role: all give `invalid_crew`. |
+| F-7 | HMAC invite hash with a Vault key | **Fixed** | `…0300:169-191`. Tested: the hash differs from the old fixed-salt hash, and `app.invite_key()` cannot be executed by anon/authenticated. |
+| F-8 | Parents see only their children's announcements and schools | **Fixed** | `…0300:249-279`. Tested: a route announcement reaches only parents on that route and a school announcement only parents at that school, both in the table and in notifications. Other companies see nothing, and parents cannot read other schools. |
+| F-9 | Rate limit on alert-creating crew actions | **Fixed** | `…0200:135-137` (20 per 10 min per person, online and offline sync). |
+| F-10 | Medical views refused by the rate limit are logged | **Fixed** | `…0300:206-241`. Tested: a rate-limited view returns `allowed:false` and writes a log row with `allowed=false`. |
+| F-12 | Driver-only start/end/positions | **Fixed** | `app.require_driver_if_attendant` (`…0100_parent_screens.sql:67-106`). Tested: the attendant gets `driver_only`. A start more than 60 min before the schedule gives `too_early`. |
 
-### 7.2 Open findings (ranked)
+Also verified with tests:
+- Every new company RPC (28 calls) is allowed for the owner. Staff may do manager work but not owner-only work. Parent, driver, attendant, another company's owner or staff, and the platform admin get `not_found`; anon gets `permission denied`.
+- 16 cross-company references inside owner writes are refused.
+- Held notifications (the 10 s undo window) are invisible to parents through the table, `my_notifications` and `mark_notifications_read`.
+- Undo works only for the person who recorded the event, only within 10 s and only while the trip runs. It cancels the held notifications and is audited. It cannot undo end/start, or a child whose status changed since.
+- Canceled trips cannot be started or recorded on.
+- `owner_report` `medical_log` and `audit` are owner-only and contain no note text. The date range is capped.
+- Staff invites are owner-only, can never create an owner, and activate only for the invited phone in that company. Revoked invites do not activate. Staff and parents cannot read invites, and no client can write them.
+- CSV export neutralises `= + - @ TAB CR`.
+- QR cards encode only `BUSNA-<board code>`.
+- Sign-out sends and then clears the crew queue, the crew cache and every `busna.*` key.
+- The service worker never stores `demo.js` or `demo-owner.js`, API responses or cross-origin requests.
+- No `innerHTML` with data and no inline script/handler in any new JS. The CSP is still strict (only `img-src` changed to the exact tile host).
+
+#### 7.1 Fixed during stage 1 (regression-tested)
+
+| Sev | Finding | Test |
+|---|---|---|
+| High | Built-in PUBLIC EXECUTE default not revoked (future functions callable by anon). Fixed: global `alter default privileges revoke execute on functions from public` (`20261229000100_foundation.sql:21`). | 03 |
+| High | Free-text receiver on the way home. Fixed: listed receiver or linked guardian only; `report_handover_problem` keeps the child on board. | 05 |
+| High | Join code made anyone a company "guardian". Fixed: one-time phone-bound 8-digit invites, hashed, expiring, rate-limited, no oracle. | 02 |
+| Medium | Staff could read medical notes. Fixed: owner + crew of today's trip only. | 06 |
+| Medium | `track_child` ignored location consent. Fixed. | 04 |
+| Medium | A captured payment could be for any amount. Fixed: trigger `app.check_payment`. | 07 |
+
+#### 7.2 Open findings (ranked)
 
 | # | Sev | Finding | File:line | Concrete fix |
 |---|---|---|---|---|
-| F-1 | **High** (open until built) | Payments flow does not exist yet: no `create_payment`, no Tap edge functions, no webhook `hashstring` check, no `GET /v2/charges/{id}` re-fetch. The DB invariants are in place (status not client-writable, unique `tap_charge_id`, one captured per invoice, amount trigger). | `…0900_fn_company.sql:7-8` (TODO) | Build exactly per R-70..R-77; `create_payment(invoice_id)` must refuse `paid`/`void` invoices (the trigger allows a new *initiated* payment on a paid invoice); edge function sets status with service_role only after re-fetch. Add tests to `tests/security/07`. |
-| F-2 | **Medium** | Medical notes are planned to arrive "by message" (parent → company chat), so the plaintext would sit unencrypted in `public.messages`, readable by every owner/staff, kept with the chat, outside the medical access log. | `…0900_fn_company.sql:167` | Give parents a write-only RPC `submit_medical_note(student, text)` that encrypts straight into `students.medical_notes_enc` (or a pending encrypted column the owner approves). Never route medical text through `messages`; copy.js should tell parents not to send health data in chat. |
-| F-3 | **Medium** | A trip blocked by `child_onboard` / `no_receiver` has no audited way out: only crew `drop` with a listed receiver ends it. In real life the child is returned to the school/office, which today forces off-system workarounds (or adding a fake "receiver"). | `…0800_fn_crew.sql:215-275` | Owner-only `resolve_handover(trip, student, outcome in ('returned_to_school','returned_to_office','guardian_collected_at_office'), receiver_name)` that requires owner role, records name + server time, writes audit + resolves the alert, and notifies guardians. |
-| F-4 | **Medium** | `start` uses the client timestamp (up to 24 h old) as `trips.started_at`; since board/drop windows are measured from `started_at`, a backdated start widens what offline events can claim. | `…0800_fn_crew.sql:97, 110` | For `start`, store `server_ts` as `started_at` and keep `client_ts` only in `trip_events`; or require `client_ts >= now() - interval '2 hours'` for `start`. |
-| F-5 | Low | CSP `connect-src https://*.supabase.co wss://*.supabase.co` allows exfiltration to any Supabase project if an injection ever happens. | `web/index.html:8` | Pin the exact project host (`https://<ref>.supabase.co wss://<ref>.supabase.co`) at deploy; send CSP + `frame-ancestors 'none'` + `Referrer-Policy: no-referrer` as HTTP headers when hosted. |
-| F-6 | Low | `trips.driver_user_id` / `attendant_user_id` and `routes.default_*_id` reference `auth.users`, not the company's memberships. Runtime checks (`has_company_role`) make this safe today, but a stage-3 "assign crew" RPC could assign a user of another company. | `…0400_transport.sql` (trips, routes) | In the assign RPC, require `app.has_company_role(company, array['driver'/'attendant'])` for the target user; optionally a composite FK to `memberships(company_id, user_id, role)`. |
-| F-7 | Low | Invite code hash is `sha256('busna-invite:'||code)` with a constant salt; 10^8 codes are brute-forceable offline by anyone with DB read (insider/backup). Online brute force is well limited. | `…0300_students.sql:106-110` | Use HMAC with a Vault secret (`extensions.hmac(code, vault 'invite_key', 'sha256')`) or per-row salt. |
-| F-8 | Low | Every guardian of a company reads all announcements (including other routes) and all schools of that company. | `…0600_rls.sql:123-124, 188-189` | Policy: route-specific announcements only for guardians of children on that route (`route_students` join). |
-| F-9 | Low | `raise_emergency` / `report_handover_problem` online calls have no rate limit (sync has one) → alert flooding by a malicious/compromised crew account. | `…0800_fn_crew.sql:301-350` | `app.rate_limit('alert:'||uid, 20, '10 minutes')` in `apply_trip_event` for alert-creating kinds. |
-| F-10 | Low | Attempts rejected by `rate_limit` in `student_medical` are not logged (the exception rolls back the log insert). | `…0800_fn_crew.sql:575` | Return `{allowed:false, error:'rate_limited'}` after logging instead of raising (same pattern as invites). |
-| F-11 | Low | `app.rate_limits` and `trip_events`/`messages`/`notifications` have no retention job yet (P-04); `purge_positions` exists but must be scheduled. | `…0100_foundation.sql` (rate_limits), `…0900_fn_company.sql:234` | One `app.retention()` job (pg_cron) that calls `purge_positions()`, deletes expired `rate_limits`, and applies P-04 periods; owner schedules it (§4). |
-| F-12 | Info | `push_position` accepts the attendant as well as the driver. Acceptable as fallback when the driver's phone is down; keep it audited. | `…0800_fn_crew.sql:372` | None required. |
-| F-13 | Info (not built yet) | Messages (R-57), staff invitations (R-53), guardian phone change (R-54), data export/deletion requests (P-05), platform-owner RPCs, push delivery. | `…0900_fn_company.sql:3-11` | Build against the requirements above; each new RPC needs an explicit grant in a new lockdown migration and a test in `tests/security`. |
+| F-1 | **High** (being built) | Payments flow (create_payment, Tap edge functions, `hashstring` webhook check, `GET /v2/charges/{id}` re-fetch) not reviewed yet. | next migrations | Build per R-70..R-77. `create_payment` must refuse `paid`/`void` invoices. Security reviews it in the next round. |
+| N-1 | **Medium** (new) | `invite_staff` for a phone that already has an account immediately creates an **active membership without that person's consent**, and returns `status:'active'` vs `'pending'`. Any company owner can therefore (a) find out whether any phone number has a Busna account (enumeration, R-52), and (b) silently make a parent, or another company's driver, into their crew: that person's app home switches to the crew/company screens and they receive children's rosters they never asked for. | `20261230000300_owner_dashboard.sql:1268-1283` | Always create a `staff_invites` row and return `pending`. An existing user sees "Company X invited you as driver" and must call `accept_staff_invite(id)` (or decline). Only that call creates the membership. Test: `11-stage3` "inviting a phone that already has an account…". |
+| N-2 | **Medium** (new) | Staff invites **never expire**. A number that changes hands (Saudi carriers recycle numbers) or an invite the owner forgot makes the next holder of that number a driver/attendant, with rosters, stops, guardian phones and medical notes on their trips. Activation also fires on the `auth.users` insert, which Supabase does when an OTP is *requested*, before the phone is verified. | `…0300:43-57, 403-430` | Add `expires_at` (e.g. 7 days) and check `expires_at > now()` in `activate_staff_invites`. Activate on `update of phone_confirmed_at` (verified phone) instead of `insert`, or check `new.phone_confirmed_at is not null`. Show expiry in the owner UI. Test: `11-stage3` "an old open invite…". |
+| F-2 | **Medium** | Medical notes are still planned to arrive "by message", so the plaintext would sit unencrypted in `public.messages`. | `20261229000900_fn_company.sql:167` | Write-only parent RPC `submit_medical_note(student, text)` that encrypts directly. Never route health text through chat. |
+| N-3 | Low (new) | The crew offline cache (`busna.crew.roster.<trip>`, with children's names, stops, receivers and guardian phones) is removed only when the driver ends the trip on this phone, or at sign-out. An attendant's roster, or a trip that was ended elsewhere, resolved by the owner or canceled, stays in `localStorage` indefinitely on a phone that never signs out. | `web/js/crew.js:65-73, 385, 1003` | On crew start, drop every `busna.crew.*` entry whose `saved_at` is not today (Riyadh), and drop a trip's roster when `my_trips_today` no longer lists it as running. Test: `09-frontend` "crew cache of earlier days…". |
+| N-4 | Low (new) | The `start` event stores any client `client_ts` unvalidated in `trip_events` and in `audit_log.data` (the trip itself uses server time, so the safety impact is nil). This pollutes the audit trail. | `…0200_crew_screens.sql:112-114, 154-155` | Apply the same `now()+2min / now()-24h` check to `client_ts` for start/end, or drop it when out of range. |
+| N-5 | Low (new) | `resolve_blocked_trip` also works on a trip that is still `in_progress` (not blocked). `handed_to_guardian_at_office` takes a free-text name instead of a listed guardian/receiver. It is owner-only and audited, so this is a data-quality risk only. | `…0200:484-502` | Accept `p_guardian_id`/`p_receiver_id` (validated as in `record_drop`) and use the note only as a fallback. Optionally require `status='blocked'` or an open handover alert for that child. |
+| F-5 | Low | CSP `connect-src https://*.supabase.co wss://*.supabase.co` still allows any Supabase project. | `web/index.html:9` | Pin `https://<ref>.supabase.co wss://<ref>.supabase.co` at deploy; send CSP, `frame-ancestors 'none'` and `Referrer-Policy` as HTTP headers. |
+| F-11 | Low | Still no retention job: `purge_positions` is not scheduled, and `rate_limits`, `trip_events`, `notifications` and `messages` are never trimmed (P-04). | `20261229000900_fn_company.sql:234` | One `app.retention()` run by pg_cron (owner schedules it, §4). |
+| N-6 | Info (new) | The printed student card shows full name, school and company next to the QR code. A lost card identifies the child. | `web/js/owner.js:963-1017` | Consider first name + class only, without the school name. The QR itself holds only the board code (verified). |
+| N-7 | Info (new) | `trip_roster` gives the crew every guardian's phone on way-home trips (needed for "call the parent"). | `…0200:676-682` | Acceptable. Keep it limited to to_home trips and today's crew (as now). Never cache it beyond the trip (see N-3). |
+| F-13 | Info | Not built yet: messages (R-57), guardian phone change (R-54), data export/deletion (P-05), platform-owner RPCs, push delivery. Push **must** send only notifications with `deliver_after <= now()`. | `…0900_fn_company.sql:3-11`, `…0200:11` | Build against the requirements; add grants and tests. |
 
-### 7.3 What the tests prove today (stage 1)
-- RLS on all 35 tables (public + app); no INSERT/UPDATE/DELETE privilege or policy for `anon`/`authenticated`; no `using(true)`; new tables/functions are not auto-granted.
-- Every SECURITY DEFINER function has `search_path=''`; `anon` executes nothing; medical key/decrypt helpers and `vault` are unreachable by API roles.
-- Every tenant table carries `company_id NOT NULL`; every FK between tenant tables is composite with `company_id` (or transitively pinned).
-- Owner/driver/attendant/parent of company A see zero rows of company B in every table (with a positive control), on fixtures and on the demo seed; every probe of a uuid-taking RPC with B's ids leaks nothing.
-- Parent sees only own child; `track_child` only for own child, only on a running trip today, only while expected/on board, only with location consent, latest point only, no trail; parents never read `bus_positions`/`trips`.
-- `end_trip` refuses (online and offline) with a child on board, blocks the trip and alerts owner + crew; handover only to listed receiver/guardian of that child.
-- Medical notes encrypted, readable only by owner + today's crew, every allowed/refused view logged, never in rosters/my_children/audit.
-- Offline sync: replay idempotent (one event, one notification), id reuse for another trip/kind refused, other company's trip refused with no trace, future/old/pre-start timestamps refused, batch ≤ 200, no raw error text leaked.
-- Frontend: no secrets in `web/`, `config.js` git-ignored, no `innerHTML` with data, no inline scripts/handlers, strict CSP meta, SW caches same-origin static only.
+Closed: F-3, F-4, F-6, F-7, F-8, F-9, F-10, F-12 (see 7.0).
+
+#### 7.3 What the tests prove (rounds 1 and 2)
+- RLS on every table, including `staff_invites`. Clients have no write privileges or policies, and new tables and functions are not granted automatically. Every SECURITY DEFINER function has `search_path=''`. anon executes nothing. Vault keys and the decrypt/HMAC helpers cannot be reached.
+- Tenancy is enforced by composite foreign keys plus runtime checks. Every role in company A sees zero rows of company B. Probing every uuid-taking RPC and every new owner RPC with B's ids leaks nothing.
+- Parents see only their own children, and only the announcements and schools of their own children. Tracking is limited to the parent's own child, today, while the trip runs, while the child is expected or on board, and with consent. It returns the latest point only.
+- Safety rules: `end_trip` is refused with a child on board (online and offline). Handover goes only to a listed receiver or guardian. The owner-only resolve is audited. Undo is limited to the person who recorded the event within 10 s, and held notifications stay hidden.
+- Medical notes are encrypted and readable only by the owner and today's crew. Every view is logged, rate-limited views included. The log is owner-only.
+- Offline sync is idempotent and re-validated. Times are clamped and start/end use server time.
+- Frontend: no secrets, no data in `innerHTML`, strict CSP, the service worker caches static files only (no API or demo data), CSV formulas are neutralised, the QR holds only the board code, and sign-out clears local data.
 
 ---
 
 ## 8. Requests to other teams
 
-- **Code**: F-1..F-4 before stage 4 (child safety fully working); F-5..F-11 before pilot. When adding RPCs, add the grant in a new lockdown migration and ping Security to extend `tests/security`.
-- **UX** (`web/js/copy.js`, `docs/ux.md`): (a) chat screen: one line telling parents not to send health information in chat (see F-2); (b) a crew screen for "returned to school/office" once F-3 exists; (c) the location-sharing consent text must say the bus location is shown only while the trip runs and the trail is deleted after 24 hours.
-- **Owner** (not a team): complete the Supabase checklist in §4, and schedule the retention job (F-11) with pg_cron.
+- **Code**:
+  - N-1 and N-2 before the pilot: staff invites need acceptance and expiry, and activation only on a verified phone.
+  - F-2 and F-1 next.
+  - N-3..N-5, F-5 and F-11 before public launch.
+  - Every new RPC needs an explicit grant and a line in `tests/security/11-stage3.test.mjs` `calls()`.
+- **UX** (`web/js/copy.js`, `docs/ux.md`):
+  - (a) A screen "Company X invited you as driver: accept / decline" (N-1).
+  - (b) Show the expiry date on pending staff invites (N-2).
+  - (c) Chat screen: one line telling parents not to send health information (F-2).
+  - (d) The student card: consider first name + class only (N-6).
+- **Owner** (not a team):
+  - Complete the §4 checklist, including Vault `invite_key`.
+  - Schedule the retention job (F-11).

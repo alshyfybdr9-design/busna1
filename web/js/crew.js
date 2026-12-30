@@ -2,7 +2,7 @@
 // Every crew record goes through the offline queue (queue.js) and sync_trip_events, so online and
 // offline use one path; the server re-checks everything (R-80..R-83). Text only via textContent (R-90).
 import { t, fill, seconds, stopsLeft, unsynced, students as studentsCount } from './copy.js';
-import { h, clear, formatTime, digitsOnly } from './util.js';
+import { h, clear, formatTime, digitsOnly, riyadhToday } from './util.js';
 import { ApiError } from './supabase.js';
 import {
   icon, toast, actionToast, errorText, setBusy, compactTopbar, render, spinnerPage, errorCard, emptyState,
@@ -23,6 +23,7 @@ let ctx = null;
 /** ctx: { backend, session(), homesOf(), signOut(), expired() } from app.js */
 export function initCrew(c) {
   ctx = c;
+  purgeStaleCache();
   window.addEventListener('online', () => { flush(); paintPills(); });
   window.addEventListener('offline', paintPills);
   Q.onQueueChange(() => { refreshPending(); });
@@ -71,6 +72,29 @@ function readCache(k) {
   try { return JSON.parse(localStorage.getItem(cacheKey(k))); } catch { return null; }
 }
 function dropCache(k) { try { localStorage.removeItem(cacheKey(k)); } catch { /* ignore */ } }
+
+/**
+ * N-3 / R-85: rosters hold children's names, stops and guardian phones. Keep them only for today
+ * (Riyadh): every busna.crew.* entry whose saved_at is not today is dropped when the crew screens
+ * start, and a trip's roster is dropped once today's list no longer shows that trip open (ended, resolved by
+ * the owner, canceled, or given to other crew).
+ */
+function purgeStaleCache(runningTripIds = null) {
+  const today = riyadhToday();
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('busna.crew.')) continue;
+      let entry = null;
+      try { entry = JSON.parse(localStorage.getItem(key)); } catch { /* unreadable: drop */ }
+      const savedDay = entry?.saved_at ? riyadhToday(new Date(entry.saved_at)) : null;
+      const rosterTrip = key.startsWith('busna.crew.roster.') ? key.slice('busna.crew.roster.'.length) : null;
+      if (savedDay !== today || (runningTripIds && rosterTrip && !runningTripIds.has(rosterTrip))) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch { /* storage unavailable */ }
+}
 
 // ------------------------------------------------------------------------ sync
 const sync = { sending: false, failed: false, pending: 0, positions: 0, results: new Map(), inFlight: new Set() };
@@ -239,6 +263,8 @@ async function viewTrips() {
   try {
     trips = await ctx.backend.rpc('my_trips_today');
     saveCache('trips', trips);
+    // a roster stays only while today's list still shows its trip open (not ended, canceled or moved)
+    purgeStaleCache(new Set(trips.filter((x) => x.status !== 'completed').map((x) => x.trip_id)));
   } catch (ex) {
     if (ex instanceof ApiError && ex.code === 'session_expired') { ctx.expired(); return; }
     const c = readCache('trips');

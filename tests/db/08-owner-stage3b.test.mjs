@@ -205,7 +205,7 @@ test('routes: F-6 crew must be an active member with that role in this company; 
   await assert.rejects(db.rpc(IDS.ownerB, 'set_route_active', { p_route: route, p_active: true }), NF);
 }));
 
-test('crew: owner invites by phone (active at once, or when that phone signs in), deactivates; staff cannot', () => withDb(async (db) => {
+test('crew: owner invites by phone (always pending, N-1), new phone joins once verified (N-2), existing account accepts; staff cannot', () => withDb(async (db) => {
   await addStaff(db);
   for (const who of [STAFF, IDS.driverA, IDS.ownerB]) {
     await assert.rejects(db.rpc(who, 'invite_staff', { p_company: IDS.companyA, p_phone: '0551230001', p_role: 'driver',
@@ -216,21 +216,26 @@ test('crew: owner invites by phone (active at once, or when that phone signs in)
   await assert.rejects(db.rpc(IDS.ownerA, 'invite_staff', { p_company: IDS.companyA, p_phone: '12345', p_role: 'driver',
     p_full_name: 'سائق' }), pgError('invalid_phone'));
 
-  // a phone that never signed in: pending until it does
+  // a phone that never signed in: pending until it is VERIFIED
   const inv = await db.rpc(IDS.ownerA, 'invite_staff', { p_company: IDS.companyA, p_phone: '٠٥٥١٢٣٠٠٠١', p_role: 'driver',
     p_full_name: 'فيصل السائق' });
+  assert.deepEqual(Object.keys(inv).sort(), ['expires_at', 'invite_id', 'status']);
   assert.equal(inv.status, 'pending');
   const setup = await db.rpc(IDS.ownerA, 'owner_setup', { p_company: IDS.companyA });
-  assert.deepEqual(setup.staff_invites.map((i) => [i.full_name, i.phone, i.role]), [['فيصل السائق', '+966551230001', 'driver']]);
+  assert.deepEqual(setup.staff_invites.map((i) => [i.full_name, i.phone, i.role, i.state]), [['فيصل السائق', '+966551230001', 'driver', 'open']]);
+  assert.ok(setup.staff_invites[0].expires_at);
   assert.deepEqual((await db.rpc(STAFF, 'owner_setup', { p_company: IDS.companyA })).staff_invites, [], 'staff do not see crew invites');
   const newUser = randomUUID();
-  await db.admin(`insert into auth.users(id, phone) values ($1, '966551230001')`, [newUser]);
+  // Supabase creates the row when the OTP is requested: nothing happens until the phone is verified
+  await db.admin(`insert into auth.users(id, phone, phone_confirmed_at) values ($1, '966551230001', null)`, [newUser]);
+  assert.equal((await db.rpc(newUser, 'my_session')).memberships.length, 0);
+  await db.admin(`update auth.users set phone_confirmed_at = now() where id = $1`, [newUser]);
   const s = await db.rpc(newUser, 'my_session');
   assert.equal(s.home, 'crew');
   assert.deepEqual(s.memberships.map((m) => [m.role, m.full_name]), [['driver', 'فيصل السائق']]);
   assert.ok((await db.admin(`select accepted_at from public.staff_invites where id = $1`, [inv.invite_id]))[0].accepted_at);
 
-  // revoked invites never activate
+  // revoked or expired invites never activate
   const inv2 = await db.rpc(IDS.ownerA, 'invite_staff', { p_company: IDS.companyA, p_phone: '0551230002', p_role: 'attendant',
     p_full_name: 'منيرة' });
   await assert.rejects(db.rpc(IDS.ownerB, 'revoke_staff_invite', { p_invite: inv2.invite_id }), NF);
@@ -238,11 +243,35 @@ test('crew: owner invites by phone (active at once, or when that phone signs in)
   const u2 = randomUUID();
   await db.admin(`insert into auth.users(id, phone) values ($1, '966551230002')`, [u2]);
   assert.equal((await db.rpc(u2, 'my_session')).memberships.length, 0);
+  const inv3 = await db.rpc(IDS.ownerA, 'invite_staff', { p_company: IDS.companyA, p_phone: '0551230003', p_role: 'driver', p_full_name: 'قديم' });
+  await db.admin(`update public.staff_invites set created_at = now() - interval '8 days' where id = $1`, [inv3.invite_id]);
+  const u3 = randomUUID();
+  await db.admin(`insert into auth.users(id, phone) values ($1, '966551230003')`, [u3]);
+  assert.equal((await db.rpc(u3, 'my_session')).memberships.length, 0);
+  assert.deepEqual(await db.rpc(u3, 'my_staff_invites'), []);
+  await assert.rejects(db.rpc(u3, 'accept_staff_invite', { p_invite: inv3.invite_id }), NF);
 
-  // an existing account (a parent of company A) becomes a driver right away
+  // an existing account (a parent of company A): same answer, nothing changes until that person accepts
   const act = await db.rpc(IDS.ownerA, 'invite_staff', { p_company: IDS.companyA, p_phone: '0500000106', p_role: 'driver',
     p_full_name: 'أم لينا' });
-  assert.equal(act.status, 'active');
+  assert.equal(act.status, 'pending');
+  assert.equal((await db.rpc(IDS.parentA2, 'my_session')).memberships.length, 0);
+  const mine = await db.rpc(IDS.parentA2, 'my_staff_invites');
+  assert.deepEqual(mine.map((i) => [i.company_name, i.role]), [['نقل الواحة (تجريبي)', 'driver']]);
+  for (const who of [IDS.parentA1, IDS.ownerA, IDS.driverA]) {
+    await assert.rejects(db.rpc(who, 'accept_staff_invite', { p_invite: act.invite_id }), NF);
+    assert.deepEqual(await db.rpc(who, 'my_staff_invites'), []);
+  }
+  await db.rpc(IDS.parentA2, 'accept_staff_invite', { p_invite: act.invite_id });
+  assert.deepEqual((await db.rpc(IDS.parentA2, 'my_session')).memberships.map((m) => m.role), ['driver']);
+  await assert.rejects(db.rpc(IDS.parentA2, 'accept_staff_invite', { p_invite: act.invite_id }), NF, 'single use');
+  // decline
+  const dec = await db.rpc(IDS.ownerA, 'invite_staff', { p_company: IDS.companyA, p_phone: '0500000105', p_role: 'attendant', p_full_name: 'أبو سارة' });
+  await db.rpc(IDS.parentA1, 'decline_staff_invite', { p_invite: dec.invite_id });
+  assert.deepEqual(await db.rpc(IDS.parentA1, 'my_staff_invites'), []);
+  assert.equal((await db.rpc(IDS.parentA1, 'my_session')).memberships.length, 0);
+  const st = (await db.rpc(IDS.ownerA, 'owner_setup', { p_company: IDS.companyA })).staff_invites.find((i) => i.id === dec.invite_id);
+  assert.equal(st.state, 'declined');
 
   // deactivate: not yourself, not an owner; another company's member: not_found
   const [me] = await db.admin(`select id from public.memberships where user_id = $1`, [IDS.ownerA]);
@@ -253,7 +282,8 @@ test('crew: owner invites by phone (active at once, or when that phone signs in)
   await db.rpc(IDS.ownerA, 'set_member_active', { p_member: d2.id, p_active: false });
   assert.deepEqual(await db.rpc(IDS.driverA2, 'my_trips_today'), []);
   const audit = await db.admin(`select action from public.audit_log where company_id = $1 and action like 'staff.%' order by id`, [IDS.companyA]);
-  assert.deepEqual(audit.map((a) => a.action), ['staff.invite', 'staff.joined', 'staff.invite', 'staff.invite_revoke', 'staff.add', 'staff.deactivate']);
+  assert.deepEqual(audit.map((a) => a.action), ['staff.invite', 'staff.joined', 'staff.invite', 'staff.invite_revoke', 'staff.invite',
+    'staff.invite', 'staff.joined', 'staff.invite', 'staff.declined', 'staff.deactivate']);
 }));
 
 test('trips: list, change crew (F-6) on planned trips only, cancel tells parents and hides the trip from the crew', () => withDb(async (db) => {

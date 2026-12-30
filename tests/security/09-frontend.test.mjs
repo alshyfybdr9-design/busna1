@@ -97,3 +97,64 @@ test('R-92 service worker never caches Supabase/API responses', { skip: !fs.exis
   assert.match(s, /origin|supabase|\/rest\/v1|\/auth\/v1/, 'sw.js does not filter cross-origin / Supabase requests');
   assert.doesNotMatch(s, /cache\.put\([^)]*(supabase|rest\/v1|rpc)/i);
 });
+
+// ---------------------------------------------------------------- stage 2-3 screens
+const src = (f) => (fs.existsSync(path.join(ROOT, f)) ? fs.readFileSync(path.join(ROOT, f), 'utf8') : null);
+
+test('CSV export neutralises spreadsheet formulas (CSV injection) and quotes separators', { skip: !src('js/owner.js') && 'owner.js not written' }, () => {
+  const s = src('js/owner.js');
+  const m = s.match(/const esc = (\(v\) => \{[\s\S]*?\n  \});/);
+  assert.ok(m, 'CSV cell escaper not found in owner.js');
+  const esc = new Function(`return ${m[1]}`)(); // test-only evaluation of the app's own escaper
+  for (const v of ['=HYPERLINK("http://x","y")', '+1+1', '-2+3', '@SUM(A1)', '\t=1', '\r=1']) {
+    const out = esc(v);
+    assert.ok(/^"?'/.test(out), `not neutralised: ${JSON.stringify(v)} -> ${out}`);
+  }
+  assert.equal(esc('أحمد, محمد'), '"أحمد, محمد"');
+  assert.equal(esc('a"b'), '"a""b"');
+  assert.equal(esc(null), '');
+});
+
+test('QR cards encode only BUSNA-<board code> (no names, phones or medical data)', { skip: !src('js/owner.js') && 'owner.js not written' }, () => {
+  const bad = [];
+  for (const f of js) {
+    const s = fs.readFileSync(f, 'utf8');
+    if (f.endsWith(`${path.sep}qr.js`)) continue;
+    for (const m of s.matchAll(/\b(qrSvg|drawQr)\(\s*([^,]+),/g)) {
+      const arg = m[2].replace(/^c,\s*/, '');
+      if (m[1] === 'drawQr') {
+        const a2 = s.slice(m.index).match(/drawQr\(\s*[^,]+,\s*([^,]+),/)[1];
+        if (!/^`BUSNA-\$\{[\w.]*board_code\}`$/.test(a2.trim())) bad.push(`${rel(f)}: drawQr(${a2})`);
+      } else if (!/^`BUSNA-\$\{[\w.]*board_code\}`$/.test(arg.trim())) bad.push(`${rel(f)}: qrSvg(${arg})`);
+    }
+  }
+  assert.deepEqual(bad, []);
+  assert.doesNotMatch(src('js/qr.js').replace(/\/\/.*$/gm, ''), /medical|phone|full_name/);
+});
+
+test('R-85/R-94 sign-out sends then clears the crew queue, crew cache and every busna.* key', { skip: !src('js/app.js') && 'app.js not written' }, () => {
+  const app = src('js/app.js');
+  const so = app.match(/async function doSignOut\(\)\s*\{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(so, /resetCrew\(\)/, 'sign-out does not reset crew data');
+  assert.match(so, /clearLocalAppData\(\)/);
+  assert.match(src('js/crew.js'), /export async function resetCrew\(\)\s*\{[\s\S]*?clearQueue\(\)/);
+  assert.match(src('js/crew.js'), /const cacheKey = \(k\) => `busna\./, 'crew cache keys are not under the busna prefix');
+  assert.match(src('js/supabase.js'), /startsWith\('busna'\)/);
+  assert.match(src('js/queue.js'), /export async function clearQueue[\s\S]*?\.clear\(\)/);
+});
+
+test('R-85 crew cache of earlier days (roster with children, stops, guardian phones) is purged on start', { skip: !src('js/crew.js') && 'crew.js not written' }, () => {
+  // finishTrip() drops the roster of a trip the driver ends on this phone; an attendant's roster, a trip
+  // ended on another phone, resolved by the owner or canceled stays in localStorage until sign-out.
+  const s = src('js/crew.js');
+  assert.match(s, /saved_at[\s\S]{0,200}(today|toDateString|slice\(0,\s*10\))|purge(Stale|Old)Cache/,
+    'no purge of busna.crew.* entries saved before today');
+});
+
+test('R-92 service worker never stores demo data or the demo backends', { skip: !fs.existsSync(sw) && 'no sw.js' }, () => {
+  const s = fs.readFileSync(sw, 'utf8');
+  assert.match(s, /js\/demo\.js/);
+  assert.match(s, /js\/demo-owner\.js/);
+  const shell = s.match(/const SHELL = \[([\s\S]*?)\];/)?.[1] || '';
+  assert.doesNotMatch(shell, /demo/);
+});

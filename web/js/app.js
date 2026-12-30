@@ -2,11 +2,11 @@
 // Parent screens live in parent.js (stage 2), crew screens in crew.js (stage 3a), the company
 // dashboard in owner.js (stage 3b). The platform home is still a placeholder. All text comes from copy.js (UX). Data is only ever inserted with textContent (R-90).
 import { t, fill, seconds } from './copy.js';
-import { h, clear, normalizeDigits, digitsOnly, normalizeSaudiPhone, formatPhoneLocal } from './util.js';
+import { h, clear, normalizeDigits, digitsOnly, normalizeSaudiPhone, formatPhoneLocal, formatDate } from './util.js';
 import { getBackend, clearLocalAppData, ApiError } from './supabase.js';
 import {
   icon, fillNodes, ltr, toast, errorText, setBusy, setFieldError, compactTopbar, render, spinnerPage,
-  updateOfflineBar, listGroup, listRow,
+  updateOfflineBar, listGroup, listRow, confirmDialog,
 } from './ui.js';
 import { initParent, routeParent, leaveScreen, applyTheme, resetParentCache } from './parent.js';
 import { initCrew, routeCrew, leaveCrew, resetCrew } from './crew.js';
@@ -212,12 +212,59 @@ async function viewHome() {
     renderError(ex, viewHome);
     return;
   }
+  // N-1: a company invited this phone as crew/staff; nothing changes until the person accepts
+  if (!sessionStorage.getItem(INVITES_LATER_KEY)) {
+    let invites = [];
+    try { invites = await state.backend.rpc('my_staff_invites'); } catch { /* optional, try next time */ }
+    if (invites.length) { viewStaffInvites(invites); return; }
+  }
   const homes = homesOf(session);
   if (homes.length === 0) { location.hash = '#/onboarding'; return; }
   if (homes.length === 1) { location.hash = `#/${homes[0]}`; return; }
   const remembered = localStorage.getItem(ROLE_KEY);
   if (remembered && homes.includes(remembered)) { location.hash = `#/${remembered}`; return; }
   viewRolePicker(homes);
+}
+
+const INVITES_LATER_KEY = 'busna.invites.later';
+
+/** «شركة X تدعوك كسائق» with accept / decline (security N-1). */
+function viewStaffInvites(invites) {
+  const SI = t.added.staffInvite;
+  const cards = invites.map((inv) => {
+    const accept = h('button', { class: 'btn btn--primary btn--lg', type: 'button' }, SI.accept);
+    const decline = h('button', { class: 'btn btn--danger-plain', type: 'button' }, SI.decline);
+    accept.addEventListener('click', async () => {
+      setBusy(accept, true);
+      try {
+        await state.backend.rpc('accept_staff_invite', { p_invite: inv.id });
+        toast(fill(SI.accepted, { company: inv.company_name }));
+        localStorage.removeItem(ROLE_KEY);
+        viewHome();
+      } catch (ex) { setBusy(accept, false); toast(errorText(ex), { danger: true }); }
+    });
+    decline.addEventListener('click', async () => {
+      if (!await confirmDialog({ title: SI.declineTitle, text: SI.declineText, confirm: SI.decline, danger: true })) return;
+      setBusy(decline, true);
+      try {
+        await state.backend.rpc('decline_staff_invite', { p_invite: inv.id });
+        toast(SI.declined);
+        viewHome();
+      } catch (ex) { setBusy(decline, false); toast(errorText(ex), { danger: true }); }
+    });
+    return h('section', { class: 'card stack' },
+      h('div', { class: 'row' }, h('span', { class: 'list-row__icon list-row__icon--soft', 'aria-hidden': 'true' }, icon(inv.role === 'staff' ? 'i-users' : 'i-bus')),
+        h('h2', { class: 'text-title-3' }, fill(SI.body, { company: inv.company_name, role: SI.roleAs[inv.role] || '' }))),
+      h('p', { class: 'text-subhead text-secondary' }, fill(SI.validUntil, { date: formatDate(inv.expires_at) })),
+      h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-shield'), h('span', {}, SI.note)),
+      h('div', { class: 'stack stack--sm' }, accept, decline));
+  });
+  const later = h('button', { class: 'btn btn--plain btn--block', type: 'button' }, SI.later);
+  later.addEventListener('click', () => { sessionStorage.setItem(INVITES_LATER_KEY, '1'); viewHome(); });
+  render(h('main', { class: 'page' },
+    h('div', { class: 'stack stack--lg' },
+      h('h1', { class: 'text-title-1' }, SI.title),
+      ...cards, later)));
 }
 
 function viewRolePicker(homes) {

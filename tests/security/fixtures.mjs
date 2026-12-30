@@ -26,7 +26,8 @@ async function company(c, label) {
   co.attendant = await user(c);
   co.parent = await user(c);
   co.parent2 = await user(c); // other family in the same company
-  for (const [u, role] of [[co.owner, 'owner'], [co.driver, 'driver'], [co.attendant, 'attendant']]) {
+  co.staff = await user(c);   // company employee (manager), not owner
+  for (const [u, role] of [[co.owner, 'owner'], [co.driver, 'driver'], [co.attendant, 'attendant'], [co.staff, 'staff']]) {
     await c.query(`insert into public.memberships(company_id, user_id, role, full_name) values ($1,$2,$3,$4)`,
       [co.id, u, role, `موظف ${role}`]);
   }
@@ -92,5 +93,16 @@ export async function twoCompanies(c) {
   await c.query('reset role');
   const A = await company(c, 'أ');
   const B = await company(c, 'ب');
-  return { A, B };
+  // a platform owner (no company membership)
+  const admin = await user(c);
+  await c.query(`insert into public.platform_admins(user_id) values ($1)`, [admin]);
+  return { A, B, admin };
 }
+
+/** A fresh, unused Saudi mobile in both formats. */
+export function freshPhone() {
+  const n = String(80000000 + Math.floor(Math.random() * 9999999)).slice(0, 8);
+  return { local: `05${n}`, auth: `9665${n}`, e164: `+9665${n}` };
+}
+
+export { user as newUser };

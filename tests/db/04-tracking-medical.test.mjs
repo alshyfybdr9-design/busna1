@@ -131,7 +131,8 @@ test('server-side payment guard: amount and guardian must match the invoice', ()
   await assert.rejects(ins(g2.id, 50000), pgError('payment_mismatch'));
   await db.admin('rollback to savepoint p1');
   await ins(g.id, 50000);
-  // parents see only their own invoices
-  assert.equal((await db.as(IDS.parentA2, 'select count(*)::int n from public.fee_invoices'))[0].n, 0);
-  assert.equal((await db.as(IDS.parentA1, 'select count(*)::int n from public.payments'))[0].n, 1);
+  // parents see only their own children's invoices and their own payments
+  assert.equal((await db.as(IDS.parentA2, 'select count(*)::int n from public.fee_invoices where id = $1', [inv.id]))[0].n, 0);
+  assert.equal((await db.as(IDS.parentA1, 'select count(*)::int n from public.payments where invoice_id = $1', [inv.id]))[0].n, 1);
+  assert.equal((await db.as(IDS.parentA2, 'select count(*)::int n from public.fee_invoices where student_id <> $1', [IDS.lina]))[0].n, 0);
 }));

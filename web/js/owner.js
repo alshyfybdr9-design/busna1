@@ -6,18 +6,21 @@
 import { t, fill, plural, stopsLeft, timeAgo, joinNames } from './copy.js';
 import {
   h, clear, normalizeDigits, normalizeSaudiPhone, formatPhoneLocal, formatTime, formatDate, formatShortDate, riyadhToday,
+  formatAmount, LOCALE, TIME_ZONE,
 } from './util.js';
 import {
   icon, ltr, fillNodes, toast, errorText, setBusy, render, errorCard, emptyState, listGroup, listRow, segmented, chips,
-  confirmDialog, sheetDialog, avatarTone, tripName, skeletonCard, setFieldError,
+  confirmDialog, sheetDialog, avatarTone, tripName, skeletonCard, setFieldError, relationLabel,
 } from './ui.js';
 import { ApiError } from './supabase.js';
 import { qrSvg, drawQr } from './qr.js';
+import { invoiceStatus, money } from './pay.js';
 
 const O = t.owner;
 const A = t.added.owner;
+const OPAY = t.added.ownerPay;
 
-const TABS = ['overview', 'trips', 'students', 'routes', 'buses', 'staff', 'schools', 'calendar', 'announcements', 'reports', 'settings'];
+const TABS = ['overview', 'trips', 'students', 'routes', 'buses', 'staff', 'schools', 'payments', 'calendar', 'announcements', 'reports', 'settings'];
 const POLL_MS = 15_000;
 
 let ctx = null;
@@ -32,6 +35,7 @@ const S = {
   reportKind: 'attendance',
   tripsRange: 'today',
   filters: { q: '', school: '', route: '', status: 'active' },
+  pay: { period: null, status: '', q: '' },
 };
 
 export function initOwner(c) { ctx = c; }
@@ -468,35 +472,70 @@ function refresh() {
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
-/** Owner decides what happened to each child still on a blocked trip (F-3). */
+/**
+ * Owner decides what happened to each child still on a blocked trip (F-3). «Collected at the office»
+ * names a linked guardian or a listed receiver of that child, picked from the list (N-5).
+ */
 function resolveSheet(alert) {
   const onboard = alert.students.filter((s) => s.status === 'boarded');
   const list = onboard.length ? onboard : alert.students;
   const choices = new Map();
+  const collectors = new Map();   // student_id -> { guardian } | { receiver }
+  const people = new Map();       // student_id -> Promise<[{ value, label }]>
+  const loadPeople = (sid) => {
+    if (!people.has(sid)) {
+      people.set(sid, api('owner_student', { p_student: sid }).then((st) => [
+        ...st.guardians.map((g) => ({ value: `g:${g.id}`, label: `${g.full_name} · ${relationLabel(g.relation)}` })),
+        ...st.receivers.map((r) => ({ value: `r:${r.id}`, label: `${r.full_name} · ${relationLabel(r.relation)}` })),
+      ]));
+    }
+    return people.get(sid);
+  };
   formSheet(A.resolve.title, (form) => {
     form.append(h('p', { class: 'text-subhead text-secondary' }, fill(A.resolve.body, { route: alert.route_name || '—', bus: alert.bus_label || '—' })));
     for (const s of list) {
       const gid = `res-${s.student_id}`;
+      const who = h('div', { class: 'stack stack--xs', hidden: true });
+      const showWho = async () => {
+        put(who, h('span', { class: 'skeleton skeleton--text' }));
+        who.hidden = false;
+        let opts = [];
+        try { opts = await loadPeople(s.student_id); } catch (ex) { put(who, h('p', { class: 'text-footnote text-danger' }, errorText(ex))); return; }
+        if (!opts.length) { put(who, h('p', { class: 'text-footnote text-danger' }, A.noCollectors)); return; }
+        const sel = select([{ value: '', label: '—' }, ...opts], '', { 'aria-label': A.whoCollected });
+        sel.addEventListener('change', () => {
+          const [k, id] = sel.value.split(':');
+          if (!id) collectors.delete(s.student_id);
+          else collectors.set(s.student_id, k === 'g' ? { p_guardian: id } : { p_receiver: id });
+        });
+        put(who, h('label', { class: 'field__label' }, A.whoCollected), sel);
+      };
       form.append(h('div', { class: 'stack stack--xs', role: 'radiogroup', 'aria-labelledby': `${gid}-t` },
         h('p', { class: 'text-headline', id: `${gid}-t` }, fill(A.resolve.chooseFor, { name: s.full_name })),
         ...['returned_to_school', 'returned_to_office', 'handed_to_guardian_at_office'].map((v) => {
           const radio = h('input', { type: 'radio', name: gid, value: v });
-          radio.addEventListener('change', () => { if (radio.checked) choices.set(s.student_id, v); });
+          radio.addEventListener('change', () => {
+            if (!radio.checked) return;
+            choices.set(s.student_id, v);
+            if (v === 'handed_to_guardian_at_office') showWho(); else { who.hidden = true; collectors.delete(s.student_id); }
+          });
           return h('label', { class: 'check' }, radio, h('span', {}, A.resolve[v]));
-        })));
+        }),
+        who));
     }
-    const note = field(A.resolve.note, textarea('', { maxlength: 200 }), { hint: A.resolve.noteHint, optional: true });
+    const note = field(A.resolve.note, textarea('', { maxlength: 200 }), { optional: true });
     form.append(note.el);
     return async () => {
       if (list.some((s) => !choices.get(s.student_id))) { toast(A.resolve.chooseAll, { danger: true }); return false; }
-      const text = clean(note.control.value);
-      if ([...choices.values()].includes('handed_to_guardian_at_office') && text.length < 2) {
-        note.setError(A.resolve.noteRequired);
+      if (list.some((s) => choices.get(s.student_id) === 'handed_to_guardian_at_office' && !collectors.get(s.student_id))) {
+        toast(A.pickCollector, { danger: true });
         return false;
       }
+      const text = clean(note.control.value);
       if (!await confirmDialog({ title: A.resolve.confirmTitle, text: A.resolve.confirmText, confirm: A.resolve.confirm })) return false;
       for (const s of list) {
-        await api('resolve_blocked_trip', { p_trip: alert.trip_id, p_student: s.student_id, p_resolution: choices.get(s.student_id), p_note: text || null });
+        await api('resolve_blocked_trip', { p_trip: alert.trip_id, p_student: s.student_id, p_resolution: choices.get(s.student_id),
+          p_note: text || null, p_guardian: null, p_receiver: null, ...(collectors.get(s.student_id) || {}) });
       }
       toast(A.resolve.done);
       refresh();
@@ -1273,11 +1312,23 @@ async function viewStaff(main, _id, live) {
     const row = [userCell(m.full_name, m.user_id), ROLE[m.role], m.phone ? ltr(formatPhoneLocal(m.phone)) : '—', activeStatus(m.is_active)];
     return owner ? [...row, action] : row;
   });
+  // N-1/N-2: an invite waits for that person to accept in the app, for 7 days
   const invites = setup.staff_invites.map((i) => {
-    const revoke = button(O.students.inviteRevoke, { kind: 'danger-plain' });
-    revoke.addEventListener('click', () => act(revoke, async () => { await api('revoke_staff_invite', { p_invite: i.id }); invalidate(); refresh(); }));
-    return [userCell(i.full_name, i.id), ROLE[i.role], ltr(formatPhoneLocal(i.phone)),
-      h('span', { class: 'status status--waiting' }, icon('i-clock'), A.waitingSignIn), revoke];
+    let action;
+    if (i.state === 'open') {
+      action = button(A.inviteCancel, { kind: 'danger-plain' });
+      action.addEventListener('click', () => act(action, async () => { await api('revoke_staff_invite', { p_invite: i.id }); invalidate(); refresh(); }));
+    } else {
+      action = button(A.inviteAgain, { kind: 'secondary' });
+      action.addEventListener('click', () => act(action, async () => {
+        await api('invite_staff', { p_company: S.company, p_phone: i.phone, p_role: i.role, p_full_name: i.full_name });
+        toast(A.staffInviteSent); invalidate(); refresh();
+      }));
+    }
+    const state = i.state === 'open'
+      ? h('span', { class: 'status status--waiting' }, icon('i-clock'), fill(A.inviteOpenUntil, { date: formatShortDate(i.expires_at) }))
+      : h('span', { class: 'status status--cancelled' }, icon('i-x'), i.state === 'declined' ? A.inviteDeclined : A.inviteExpired);
+    return [userCell(i.full_name, i.id), ROLE[i.role], ltr(formatPhoneLocal(i.phone)), state, action];
   });
   const cols = [{ label: O.staff.name, primary: true }, { label: O.staff.role }, { label: O.staff.phone }, { label: A.cols.status },
     owner ? { label: A.cols.actions, actions: true, hidden: true } : null].filter(Boolean);
@@ -1286,7 +1337,7 @@ async function viewStaff(main, _id, live) {
       [owner ? button(A.staffAdd, { kind: 'primary', iconName: 'i-plus', onclick: () => staffSheet() }) : null]),
     owner ? null : h('p', { class: 'icon-line text-subhead text-secondary' }, icon('i-info'), h('span', {}, A.staffOwnerOnly)),
     rows.length ? table(O.staff.title, cols, rows) : emptyState({ iconName: 'i-users', title: O.staff.empty }),
-    invites.length ? section(A.pendingInvites, table(A.pendingInvites, cols, invites)) : null);
+    invites.length ? section(A.invitesTitle, table(A.invitesTitle, cols, invites)) : null);
 }
 
 function staffSheet() {
@@ -1307,7 +1358,7 @@ function staffSheet() {
       if (!p) { phone.setError(t.errors.phoneInvalid); return false; }
       const r = await api('invite_staff', { p_company: S.company, p_phone: p, p_role: role, p_full_name: n });
       invalidate();
-      toast(r.status === 'active' ? O.staff.invited : A.staffPending);
+      if (r.status === 'pending') toast(A.staffInviteSent);
       refresh();
       return true;
     };
@@ -1375,6 +1426,290 @@ function schoolSheet(s) {
       return true;
     };
   });
+}
+
+// ================================================================ payments
+// Fee plans, issuing a period's invoices, invoice statuses (ux.md §9.2). Amounts come from the
+// saved plan on the server; «مدفوعة» only after the server verified the charge with Tap.
+
+/** '350' / '350.5' / '٣٥٠٫٥' riyals -> halalas (integer) or null. */
+function parseRiyals(v) {
+  const s = normalizeDigits(String(v ?? '')).replace(/[٫,]/g, '.').replace(/\s+/g, '');
+  if (!/^\d{1,7}(\.\d{1,2})?$/.test(s)) return null;
+  return Math.round(Number(s) * 100);
+}
+const riyals = (halalas) => (halalas % 100 ? (halalas / 100).toFixed(2) : String(halalas / 100));
+
+function monthLabel(day) {
+  return new Intl.DateTimeFormat(LOCALE, { timeZone: TIME_ZONE, month: 'long', year: 'numeric' }).format(new Date(`${day}T12:00:00+03:00`));
+}
+
+const PAY_FILTERS = ['', 'due', 'overdue', 'pending', 'paid', 'canceled', 'refunded'];
+function payStatusLabel(st) {
+  const P = t.parent.payments;
+  return { '': OPAY.all, due: P.statusDue, overdue: P.statusOverdue, pending: P.statusPending, paid: P.statusPaid, canceled: P.statusCancelled,
+    refunded: OPAY.statusRefunded }[st];
+}
+
+function planScope(p) {
+  if (p.school_id) return fill(OPAY.scopeSchool, { name: p.school_name || '—' });
+  if (p.route_id) return fill(OPAY.scopeRoute, { name: p.route_name || '—' });
+  return OPAY.scopeAll;
+}
+
+async function viewPayments(main, _id, live) {
+  const OP = O.payments;
+  const AP = OPAY;
+  const r = await api('owner_payments', { p_company: S.company, p_period: S.pay.period });
+  if (!live()) return;
+  S.role = r.my_role;
+  S.companyName = r.company.name;
+  S.pay.period = r.period;
+  setCompanyTitle();
+  const owner = isOwner();
+  const T = r.totals;
+
+  const stat = (label, value, iconName, meta = null, tone = '') => h('div', { class: 'stat' },
+    h('div', { class: 'stat__head' }, h('span', { class: 'stat__label' }, label),
+      h('span', { class: `stat__icon${tone ? ` stat__icon--${tone}` : ''}` }, icon(iconName))),
+    h('span', { class: 'stat__value num' }, formatAmount(value), h('span', { class: 'stat__unit' }, t.common.currency)),
+    meta ? h('span', { class: 'stat__meta' }, meta) : null);
+  const stats = h('div', { class: 'stats' },
+    stat(AP.totalDue, T.due_halalas, 'i-clock', plural(T.due_count, AP.invoicesCount)),
+    stat(AP.totalOverdue, T.overdue_halalas, 'i-alert', plural(T.overdue_count, AP.invoicesCount), T.overdue_count ? 'danger' : ''),
+    stat(AP.totalPaid, T.paid_halalas, 'i-check', plural(T.paid_count, AP.invoicesCount)),
+    h('div', { class: 'stat' },
+      h('div', { class: 'stat__head' }, h('span', { class: 'stat__label' }, AP.totalCount), h('span', { class: 'stat__icon' }, icon('i-card'))),
+      h('span', { class: 'stat__value num' }, String(T.count)),
+      h('span', { class: 'stat__meta' }, fill(AP.paidShare, { n: T.count ? Math.round((T.paid_count / Math.max(1, T.count - T.canceled_count)) * 100) : 0 }))));
+  const refundBanner = T.needs_refund_count ? h('div', { class: 'banner banner--warning', role: 'status' }, icon('i-alert'),
+    h('div', { class: 'banner__body' }, h('p', { class: 'banner__title' }, plural(T.needs_refund_count, AP.needsRefund)),
+      h('p', { class: 'banner__text' }, AP.needsRefundNote))) : null;
+
+  // ---- invoices of the period, filtered on this device
+  const periodSel = select(r.periods.length ? r.periods.map((p) => ({ value: p.period, label: p.period })) : [{ value: '', label: '—' }],
+    r.period || '', { class: 'select select--sm', 'aria-label': AP.periodLabel });
+  periodSel.addEventListener('change', () => { S.pay.period = periodSel.value || null; refresh(); });
+  const statusSel = select(PAY_FILTERS.map((v) => ({ value: v, label: payStatusLabel(v) })), S.pay.status, { class: 'select select--sm', 'aria-label': AP.statusLabel });
+  const q = h('input', { class: 'input input--sm search__input', type: 'search', placeholder: AP.searchStudent, 'aria-label': AP.searchStudent, maxlength: 60 });
+  q.value = S.pay.q;
+  const count = h('span', { class: 'filters__count', 'aria-live': 'polite' });
+  const listBox = h('div', {});
+  const visible = () => {
+    const needle = clean(q.value);
+    return r.invoices.filter((i) => (!S.pay.status || i.status === S.pay.status)
+      && (!needle || (i.student_name || '').includes(needle) || String(i.invoice_no).includes(needle)));
+  };
+  const drawList = () => {
+    const rows = visible();
+    count.textContent = fill(A.countOf, { n: rows.length, total: r.invoices.length });
+    if (!r.invoices.length) { put(listBox, emptyState({ iconName: 'i-card', title: AP.invoicesEmpty })); return; }
+    if (!rows.length) { put(listBox, emptyState({ iconName: 'i-search', title: AP.noMatch })); return; }
+    put(listBox, table(OP.invoices, [
+      { label: AP.cols.student, primary: true }, { label: AP.cols.no }, { label: AP.cols.amount, num: true }, { label: AP.cols.due },
+      { label: AP.cols.status }, { label: A.cols.actions, actions: true, hidden: true },
+    ], rows.map((i) => [
+      h('div', { class: 'stack stack--xs' }, userCell(i.student_name || '—', i.student_id),
+        h('span', { class: 'text-footnote text-secondary' }, [i.title, i.school_name].filter(Boolean).join(' · '))),
+      ltr(String(i.invoice_no)),
+      h('span', { class: 'stack stack--xs' }, h('span', { class: 'num' }, money(i.amount_halalas)),
+        i.discount_halalas ? h('span', { class: 'text-footnote text-secondary' }, `${AP.discount} ${formatAmount(i.discount_halalas)}`) : null),
+      i.due_on ? formatShortDate(i.due_on) : '—',
+      h('span', { class: 'stack stack--xs' }, invoiceStatus(i.status),
+        i.needs_refund ? h('span', { class: 'text-footnote text-danger' }, plural(1, AP.needsRefund)) : null),
+      button(AP.details, { onclick: () => invoiceSheet(i.id) }),
+    ])));
+  };
+  statusSel.addEventListener('change', () => { S.pay.status = statusSel.value; drawList(); });
+  q.addEventListener('input', () => { S.pay.q = q.value; drawList(); });
+  drawList();
+
+  const csv = button(A.reports.csv, { iconName: 'i-chart', onclick: () => {
+    const rows = visible();
+    downloadCsv(`${AP.csvName}-${(r.period || 'all').replace(/\s+/g, '-')}.csv`, AP.csvCols, rows.map((i) => [
+      i.invoice_no, i.student_name, i.school_name, i.route_name, i.title, i.period, riyals(i.subtotal_halalas), riyals(i.discount_halalas),
+      riyals(i.amount_halalas), payStatusLabel(i.status) || i.status, i.due_on || '', i.paid_at ? riyadhToday(new Date(i.paid_at)) : '',
+    ]));
+  } });
+  csv.disabled = !r.invoices.length;
+
+  // ---- fee plans
+  const activePlans = r.plans.filter((p) => p.is_active);
+  const issue = button(OP.issue, { kind: 'primary', iconName: 'i-plus', onclick: () => issueSheet(activePlans) });
+  issue.disabled = !activePlans.length;
+  const plans = r.plans.length ? table(OP.fees, [
+    { label: AP.planName, primary: true }, { label: AP.scope }, { label: AP.period }, { label: AP.cols.amount, num: true },
+    { label: t.common.students, num: true }, { label: A.cols.status }, owner ? { label: A.cols.actions, actions: true, hidden: true } : null,
+  ].filter(Boolean), r.plans.map((p) => {
+    const row = [p.name, planScope(p), p.period === 'term' ? AP.periodTerm : AP.periodMonth, money(p.amount_halalas),
+      String(p.students), activeStatus(p.is_active)];
+    if (!owner) return row;
+    const toggle = button(p.is_active ? O.staff.deactivate : O.staff.activate, { kind: p.is_active ? 'danger-plain' : 'secondary' });
+    toggle.addEventListener('click', () => act(toggle, async () => {
+      await api('set_fee_plan_active', { p_plan: p.id, p_active: !p.is_active });
+      refresh();
+    }));
+    return [...row, h('div', { class: 'cluster' }, button(t.common.edit, { onclick: () => planSheet(p) }), toggle)];
+  })) : emptyState({ iconName: 'i-card', title: AP.plansEmpty });
+
+  put(main,
+    pageHead(OP.title, OP.serverNote, [issue, csv]),
+    h('div', { class: 'stack stack--md' }, stats, refundBanner),
+    section(OP.invoices,
+      h('div', { class: 'filters', role: 'search' },
+        h('div', { class: 'search' }, icon('i-search'), q),
+        h('div', { class: 'filters__group' }, periodSel, statusSel),
+        count),
+      listBox),
+    h('section', { class: 'stack stack--sm' },
+      h('div', { class: 'row' }, h('h3', { class: 'section-title grow' }, OP.fees),
+        owner ? button(AP.addPlan, { iconName: 'i-plus', onclick: () => planSheet(null) }) : null),
+      plans,
+      h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-info'), h('span', {}, t.added.pay.vatIncluded))),
+    owner ? null : h('p', { class: 'icon-line text-subhead text-secondary' }, icon('i-lock'), h('span', {}, AP.ownerOnly)));
+}
+
+function planSheet(p) {
+  const AP = OPAY;
+  formSheet(p ? AP.editPlan : AP.addPlan, (form) => {
+    const name = field(AP.planName, input(p?.name, { maxlength: 60, placeholder: AP.planNamePlaceholder }));
+    const scopeOpts = [{ value: '', label: AP.scopeAll }];
+    const setupP = loadSetup();
+    const scope = field(AP.scope, select(scopeOpts, ''));
+    setupP.then((setup) => {
+      for (const sc of setup.schools) scope.control.append(h('option', { value: `s:${sc.id}` }, fill(AP.scopeSchool, { name: sc.name })));
+      for (const ro of setup.routes) scope.control.append(h('option', { value: `r:${ro.id}` }, fill(AP.scopeRoute, { name: ro.name })));
+      scope.control.value = p?.school_id ? `s:${p.school_id}` : p?.route_id ? `r:${p.route_id}` : '';
+    }).catch(() => {});
+    let period = p?.period || 'month';
+    const per = h('div', { class: 'field' }, h('span', { class: 'field__label' }, AP.period),
+      segmented('plan-period', AP.period, [{ value: 'month', label: AP.periodMonth }, { value: 'term', label: AP.periodTerm }], period, (v) => { period = v; }));
+    const amount = field(AP.amount, input(p ? riyals(p.amount_halalas) : '', { inputmode: 'decimal', dir: 'ltr', class: 'input input--ltr', maxlength: 10 }),
+      { hint: AP.amountHint });
+    form.append(name.el, scope.el, per, amount.el);
+    return async () => {
+      const n = clean(name.control.value);
+      if (n.length < 2) { name.setError(t.errors.required); return false; }
+      const amt = parseRiyals(amount.control.value);
+      if (amt == null || amt < 100 || amt > 10000000) { amount.setError(AP.amountInvalid); return false; }
+      const v = scope.control.value;
+      await api('save_fee_plan', { p_company: S.company, p_plan: p?.id || null, p_name: n,
+        p_school: v.startsWith('s:') ? v.slice(2) : null, p_route: v.startsWith('r:') ? v.slice(2) : null, p_period: period, p_amount_halalas: amt });
+      toast(t.common.saved);
+      refresh();
+      return true;
+    };
+  }, { submitLabel: p ? t.common.save : t.common.add });
+}
+
+function issueSheet(plans) {
+  const AP = OPAY;
+  const today = riyadhToday();
+  formSheet(O.payments.issue, (form) => {
+    const plan = field(AP.issueFor, select(plans.map((p) => ({ value: p.id, label: `${p.name} · ${money(p.amount_halalas)} · ${planScope(p)}` })), plans[0]?.id));
+    const period = field(AP.issuePeriod, input(monthLabel(today), { maxlength: 40 }), { hint: AP.issuePeriodHint });
+    const due = field(AP.dueOn, input(addDays(today, 10), { type: 'date', min: today, max: addDays(today, 180), dir: 'ltr', class: 'input input--ltr' }));
+    form.append(plan.el, period.el, due.el, h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-info'), h('span', {}, AP.issueNote)));
+    return async () => {
+      const per = clean(period.control.value);
+      if (per.length < 2) { period.setError(t.errors.required); return false; }
+      if (!due.control.value || due.control.value < today) { due.setError(t.added.errors.invalidDate); return false; }
+      const r = await api('issue_invoices', { p_company: S.company, p_plan: plan.control.value, p_period: per, p_due_on: due.control.value });
+      toast(fill(AP.issued, { created: plural(r.created, AP.invoicesCount), skipped: plural(r.skipped, AP.invoicesCount) }));
+      S.pay.period = per;
+      S.pay.status = '';
+      refresh();
+      return true;
+    };
+  }, { submitLabel: AP.issueSubmit });
+}
+
+async function invoiceSheet(id) {
+  const AP = OPAY;
+  let inv;
+  try { inv = await api('owner_invoice', { p_invoice: id }); } catch (ex) { toast(errorText(ex), { danger: true }); return; }
+  const sh = sheetDialog(fill(AP.invoiceTitle, { no: inv.invoice_no }));
+  const kv = (label, value) => [h('dt', {}, label), h('dd', {}, value ?? '—')];
+  const attempts = inv.payments.length
+    ? h('ul', { class: 'stack stack--sm' }, ...inv.payments.map((p) => h('li', { class: 'stack stack--xs' },
+      h('div', { class: 'row' }, h('span', { class: 'grow' }, `${AP.payStatus[p.status] || p.status} · ${money(p.amount_halalas)}`),
+        h('span', { class: 'text-footnote text-secondary' }, `${formatShortDate(p.created_at)} ${formatTime(p.created_at)}`)),
+      h('span', { class: 'text-footnote text-secondary' }, [p.payer_name, p.tap_reference || p.tap_charge_id].filter(Boolean).join(' · ')),
+      p.needs_refund ? h('span', { class: 'text-footnote text-danger' }, AP.needsRefundNote) : null)))
+    : h('p', { class: 'text-secondary text-subhead' }, AP.attemptsEmpty);
+  const actions = [];
+  if (isOwner() && inv.status !== 'paid' && ['due', 'overdue', 'pending'].includes(inv.status)) {
+    actions.push(button(AP.discount, { onclick: () => { sh.close(); discountSheet(inv); } }),
+      button(AP.cancel, { kind: 'danger-plain', onclick: () => { sh.close(); cancelInvoiceSheet(inv); } }));
+  }
+  if (isOwner() && inv.status === 'paid') actions.push(button(AP.refund, { onclick: () => { sh.close(); refundSheet(inv); } }));
+  sh.body.append(h('div', { class: 'stack stack--md' },
+    h('div', { class: 'row' }, h('p', { class: 'text-title-3 num grow' }, money(inv.amount_halalas)), invoiceStatus(inv.status)),
+    h('dl', { class: 'kv' },
+      ...kv(AP.cols.student, inv.student_name), ...kv(AP.cols.fee, inv.title), ...kv(AP.periodLabel, inv.period),
+      ...(inv.discount_halalas ? [...kv(AP.subtotal, money(inv.subtotal_halalas)),
+        ...kv(AP.discount, `${money(inv.discount_halalas)} · ${inv.discount_reason || ''}`)] : []),
+      ...kv(AP.cols.due, inv.due_on ? formatDate(inv.due_on) : null),
+      ...(inv.paid_at ? kv(t.parent.payments.statusPaid, formatDate(inv.paid_at)) : []),
+      ...(inv.canceled_reason ? kv(AP.cancelReason, inv.canceled_reason) : []),
+      ...(inv.refund_note ? kv(AP.refundNote, inv.refund_note) : [])),
+    h('h3', { class: 'section-title' }, AP.attempts), attempts,
+    actions.length ? h('div', { class: 'cluster' }, ...actions) : null,
+    !isOwner() ? h('p', { class: 'icon-line text-footnote text-secondary' }, icon('i-lock'), h('span', {}, AP.ownerOnly)) : null));
+  sh.open();
+}
+
+function discountSheet(inv) {
+  const AP = OPAY;
+  formSheet(AP.discountTitle, (form) => {
+    const amount = field(AP.discountAmount, input(inv.discount_halalas ? riyals(inv.discount_halalas) : '', { inputmode: 'decimal', dir: 'ltr', class: 'input input--ltr', maxlength: 10 }),
+      { hint: fill(`${AP.subtotal}: {amount}`, { amount: money(inv.subtotal_halalas) }) });
+    const reason = field(AP.discountReason, input(inv.discount_reason || '', { maxlength: 120 }), { hint: AP.discountHint });
+    form.append(h('p', { class: 'text-subhead text-secondary' }, `${inv.student_name || ''} · ${inv.period}`), amount.el, reason.el);
+    return async () => {
+      const amt = parseRiyals(amount.control.value || '0');
+      if (amt == null) { amount.setError(AP.amountInvalid); return false; }
+      if (amt >= inv.subtotal_halalas) { amount.setError(t.added.errors.discountTooBig); return false; }
+      const why = clean(reason.control.value);
+      if (amt > 0 && why.length < 3) { reason.setError(AP.reasonRequired); return false; }
+      await api('discount_invoice', { p_invoice: inv.id, p_discount_halalas: amt, p_reason: why || null });
+      toast(AP.discountSaved);
+      refresh();
+      return true;
+    };
+  });
+}
+
+function cancelInvoiceSheet(inv) {
+  const AP = OPAY;
+  formSheet(AP.cancelConfirm, (form) => {
+    const reason = field(AP.cancelReason, input('', { maxlength: 120 }));
+    form.append(h('p', { class: 'text-subhead text-secondary' }, `${inv.student_name || ''} · ${inv.period} · ${money(inv.amount_halalas)}`), reason.el);
+    return async () => {
+      const why = clean(reason.control.value);
+      if (why.length < 3) { reason.setError(AP.reasonRequired); return false; }
+      await api('cancel_invoice', { p_invoice: inv.id, p_reason: why });
+      toast(AP.canceled);
+      refresh();
+      return true;
+    };
+  }, { submitLabel: AP.cancel, danger: true });
+}
+
+function refundSheet(inv) {
+  const AP = OPAY;
+  formSheet(AP.refund, (form) => {
+    const note = field(AP.refundNote, textarea('', { maxlength: 200 }), { hint: AP.refundHint });
+    form.append(h('p', { class: 'text-subhead text-secondary' }, `${inv.student_name || ''} · ${inv.period} · ${money(inv.amount_halalas)}`), note.el);
+    return async () => {
+      const why = clean(note.control.value);
+      if (why.length < 3) { note.setError(AP.reasonRequired); return false; }
+      await api('mark_invoice_refunded', { p_invoice: inv.id, p_note: why });
+      toast(AP.refunded);
+      refresh();
+      return true;
+    };
+  }, { submitLabel: AP.refund });
 }
 
 // ================================================================ calendar
@@ -1623,6 +1958,7 @@ const VIEWS = {
   buses: viewBuses,
   staff: viewStaff,
   schools: viewSchools,
+  payments: viewPayments,
   calendar: viewCalendar,
   announcements: viewAnnouncements,
   reports: viewReports,

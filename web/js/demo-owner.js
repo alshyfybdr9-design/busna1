@@ -58,6 +58,7 @@ export function buildOwnerWorld(company) {
   ];
   const staffInvites = [
     { id: 'demo-si1', role: 'attendant', full_name: 'هيفاء الرشيدي', phone: '+966551110008', created_at: iso(-26 * 60 * MIN) },
+    { id: 'demo-si2', role: 'driver', full_name: 'سعد العتيبي', phone: '+966551110009', created_at: iso(-9 * 24 * 60 * MIN) },
   ];
   const stop = (route, n, name, lat, lng) => ({ id: `demo-st-${route}-${n}`, route_id: route, seq: n, name, lat, lng });
   const routes = [
@@ -140,6 +141,11 @@ export function buildOwnerWorld(company) {
     ? { status: 'boarded', boarded_at: iso(-48 * MIN) }
     : { status: 'dropped', boarded_at: iso(-48 * MIN), dropped_at: iso((-30 + i) * MIN), handed_to_name: guardians[x.student_id][0]?.full_name || 'ولي الأمر', handed_to_relation: 'father' }));
   const leftChild = students.find((s) => s.id === blocked.students[9].student_id);
+  // the child left on board has a guardian and an authorized receiver (N-5: collected at the office = someone on the list)
+  if (!guardians[leftChild.id].length) {
+    guardians[leftChild.id] = [{ id: id('g'), full_name: `أبو ${leftChild.full_name.split(' ')[0]}`, phone: '+966551119901', relation: 'father' }];
+  }
+  receivers[leftChild.id] = [{ id: 'demo-rc2', full_name: 'منصور الرشيدي', relation: 'العم', phone: null }];
   mkTrip('demo-r3', 'to_home', 'planned', 25 * MIN);
   const alerts = [{
     id: 'demo-al1', kind: 'child_left_onboard', created_at: iso(-6 * MIN), acknowledged_at: null, trip_id: blocked.trip_id,
@@ -306,7 +312,10 @@ export function ownerRpcs({ W, fail, me }) {
               .map((s) => ({ id: s.id, full_name: s.full_name, direction: s.direction })).sort((a, b) => a.full_name.localeCompare(b.full_name, 'ar')) })),
         })),
         staff: w.staff.map((m) => ({ ...m, is_me: m.user_id === me().user_id })),
-        staff_invites: owner ? w.staffInvites.map((i) => ({ ...i })) : [],
+        staff_invites: owner ? w.staffInvites.map((i) => {
+          const expires = new Date(Date.parse(i.created_at) + 7 * 24 * 60 * MIN).toISOString();
+          return { ...i, expires_at: expires, state: i.declined ? 'declined' : Date.parse(expires) <= Date.now() ? 'expired' : 'open' };
+        }).map(({ declined, ...i }) => i) : [],
         holidays: w.holidays.filter((x) => x.ends_on >= addDays(w.today, -30)).sort((a, b) => a.starts_on.localeCompare(b.starts_on)),
       };
     },
@@ -540,15 +549,11 @@ export function ownerRpcs({ W, fail, me }) {
       const p = phone(p_phone) || fail('invalid_phone');
       const name = text(p_full_name, 80);
       if (!['staff', 'driver', 'attendant'].includes(p_role) || !name || name.length < 2) fail('invalid_input');
-      const known = w.staff.find((m) => m.phone === p);
-      if (known) {
-        const m = { member_id: id('m'), user_id: known.user_id, role: p_role, full_name: name, phone: p, is_active: true };
-        w.staff.push(m);
-        return { status: 'active', member_id: m.member_id };
-      }
+      // N-1: always a pending invite (the person accepts in the app), whatever the phone
+      w.staffInvites = w.staffInvites.filter((i) => !(i.phone === p && i.role === p_role));
       const inv = { id: id('si'), role: p_role, full_name: name, phone: p, created_at: new Date().toISOString() };
       w.staffInvites.unshift(inv);
-      return { status: 'pending', invite_id: inv.id };
+      return { status: 'pending', invite_id: inv.id, expires_at: new Date(Date.now() + 7 * 24 * 60 * MIN).toISOString() };
     },
     revoke_staff_invite({ p_invite }) {
       const w = W();
@@ -648,16 +653,23 @@ export function ownerRpcs({ W, fail, me }) {
       if (!['emergency', 'missed_pickup', 'tracking_lost'].includes(a.kind)) fail('invalid_state');
       a.resolved_at = new Date().toISOString();
     },
-    resolve_blocked_trip({ p_trip, p_student, p_resolution, p_note }) {
+    resolve_blocked_trip({ p_trip, p_student, p_resolution, p_guardian, p_receiver }) {
       const w = W();
       ownerOnly();
       const tr = tripOf(w, p_trip);
       if (!['returned_to_school', 'returned_to_office', 'handed_to_guardian_at_office'].includes(p_resolution)) fail('invalid_input');
-      if (p_resolution === 'handed_to_guardian_at_office' && (text(p_note, 200) || '').length < 2) fail('invalid_input');
+      if (p_resolution === 'handed_to_guardian_at_office' && !p_guardian && !p_receiver) fail('invalid_input');
       if (!['in_progress', 'blocked'].includes(tr.status)) fail('trip_not_running');
       const x = tr.students.find((y) => y.student_id === p_student) || fail('not_found');
       if (x.status !== 'boarded') fail('not_on_board');
-      Object.assign(x, { status: 'dropped', dropped_at: new Date().toISOString(), resolution: p_resolution });
+      if (tr.status !== 'blocked') fail('trip_not_blocked');
+      let who = null;
+      if (p_resolution === 'handed_to_guardian_at_office') {
+        who = p_receiver ? (w.receivers[p_student] || []).find((r) => r.id === p_receiver) : (w.guardians[p_student] || []).find((g) => g.id === p_guardian);
+        if (!who) fail('receiver_not_authorized');
+      }
+      Object.assign(x, { status: 'dropped', dropped_at: new Date().toISOString(), resolution: p_resolution,
+        handed_to_name: who?.full_name ?? null, handed_to_relation: who?.relation ?? null });
       const ended = !tr.students.some((y) => y.status === 'boarded');
       if (ended) {
         Object.assign(tr, { status: 'completed', ended_at: new Date().toISOString() });

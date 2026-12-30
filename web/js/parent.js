@@ -1,11 +1,11 @@
 // Parent screens (docs/ux.md §4.3–4.18): first run, home with child cards, child details,
 // live tracking, absence, history, authorized receivers, notifications, settings, linking.
-// Payments and messages are left out until their backend exists.
+// Payments (stage 4) live in pay.js. Messages are left out until their backend exists.
 // Every RPC used here has the same shape in demo.js and in the database.
 import { t, fill, minutesAway, timeAgo, newNotifications } from './copy.js';
 import {
   h, clear, formatTime, formatDate, formatShortDate, riyadhToday, normalizeDigits, digitsOnly,
-  normalizeSaudiPhone, formatPhoneLocal, LOCALE, TIME_ZONE,
+  normalizeSaudiPhone, formatPhoneLocal, formatAmount, LOCALE, TIME_ZONE,
 } from './util.js';
 import {
   icon, fillNodes, ltr, toast, errorText, setBusy, setFieldError, compactTopbar, largeTopbar, render,
@@ -14,6 +14,7 @@ import {
 } from './ui.js';
 import { createBusMap } from './map.js';
 import { ApiError } from './supabase.js';
+import { initPay, viewPayments, viewInvoice, viewPayReturn, viewDemoTap } from './pay.js';
 
 const P = t.parent;
 const A = t.added;
@@ -27,7 +28,16 @@ const cache = { children: null, loadedAt: 0, unread: 0 };
 let cleanups = [];
 let afterHome = null;      // one-shot sheet to show over Home (after linking a child)
 
-export function initParent(c) { ctx = c; }
+export function initParent(c) {
+  ctx = c;
+  initPay({
+    rpc: (name, args) => rpc(name, args),
+    functions: (name, body) => ctx.backend.functions(name, body),
+    tabbar, paintBadge, onLeave,
+    renderFail: (ex, retry, back) => renderFail(ex, retry, back),
+    demo: () => ctx.backend.mode === 'demo',
+  });
+}
 
 /** Called by the router before every screen: stops timers, maps and listeners of the last one. */
 export function leaveScreen() {
@@ -78,6 +88,7 @@ function tabbar(active) {
   const items = [
     ['home', '#/parent', 'i-home', P.tabs.home],
     ['notifications', '#/parent/notifications', 'i-bell', P.tabs.notifications],
+    ['payments', '#/parent/payments', 'i-card', P.tabs.payments],
     ['settings', '#/parent/settings', 'i-user', P.tabs.settings],
   ];
   return h('nav', { class: 'tabbar', 'aria-label': t.a11y.tabBar },
@@ -883,7 +894,12 @@ function notificationText(n) {
       return { icon: 'i-calendar', title: fill(TC.title, vars), body: fill(d.reason ? TC.bodyReason : TC.body, vars) };
     }
     case 'announcement': return { icon: 'i-megaphone', title: fill(N.announcement.title, { company: n.company_name }), body: d.text || '' };
-    default: return null; // payments etc. are not shown until that part exists
+    case 'invoice_issued': return { icon: 'i-card', title: N.invoiceIssued.title,
+      body: fill(N.invoiceIssued.body, { period: d.period || '', amount: formatAmount(d.amount_halalas), date: d.due_on ? formatShortDate(d.due_on) : '—' }) };
+    case 'payment_confirmed': return { icon: 'i-check-circle', title: N.paymentConfirmed.title,
+      body: fill(N.paymentConfirmed.body, { period: d.period || '', amount: formatAmount(d.amount_halalas) }) };
+    case 'payment_failed': return { icon: 'i-alert', danger: true, title: N.paymentFailed.title, body: fill(N.paymentFailed.body, { period: d.period || '' }) };
+    default: return null;
   }
 }
 
@@ -917,7 +933,9 @@ async function viewNotifications() {
         for (const [label, its] of groups) {
           content.append(listGroup({ header: label, rows: its.map(({ n, txt }) => {
             const kid = n.student_id ? childById(list, n.student_id) : null;
-            const href = kid ? (kid.trackable && n.kind !== 'dropped' ? `#/parent/track/${kid.id}` : `#/parent/child/${kid.id}`) : null;
+            const payKind = ['invoice_issued', 'payment_confirmed', 'payment_failed'].includes(n.kind);
+            const href = payKind ? (n.data?.invoice_id ? `#/parent/invoice/${n.data.invoice_id}` : '#/parent/payments')
+              : kid ? (kid.trackable && n.kind !== 'dropped' ? `#/parent/track/${kid.id}` : `#/parent/child/${kid.id}`) : null;
             return listRow({
               href, iconName: txt.icon, iconTone: txt.danger ? 'danger' : 'soft', tall: true,
               title: txt.title, titleClass: n.read_at ? '' : 'weight-semibold', subtitle: txt.body,
@@ -1221,7 +1239,7 @@ function renderFail(ex, retry, back) {
 /** Handles '/parent…', '/onboarding' and '/welcome/…'. Returns false if the path is not a parent path. */
 export async function routeParent(path) {
   const parts = path.split('/').filter(Boolean);
-  if (!['parent', 'onboarding', 'welcome'].includes(parts[0])) return false;
+  if (!['parent', 'onboarding', 'welcome', 'pay'].includes(parts[0])) return false;
   let s = ctx.session();
   if (!s) {
     render(spinnerPage());
@@ -1230,6 +1248,13 @@ export async function routeParent(path) {
   // first run: name, then consent (ux.md §4.3, §4.4); policy changes bring the consent back
   if (!s.full_name) { if (path !== '/welcome/name') { location.hash = '#/welcome/name'; return true; } viewName(); return true; }
   if (s.policy_version !== POLICY_VERSION) { if (path !== '/welcome/consent') { location.hash = '#/welcome/consent'; return true; } viewConsent(); return true; }
+  if (parts[0] === 'pay') {
+    // back from Tap (or the demo stand-in); needs a guardian session like every parent screen
+    if (parts[1] === 'return') return viewPayReturn(), true;
+    if (parts[1] === 'demo-tap') return viewDemoTap(), true;
+    location.hash = '#/parent/payments';
+    return true;
+  }
   if (parts[0] !== 'parent') { location.hash = '#/parent'; return true; }
 
   const [, screen, id] = parts;
@@ -1241,6 +1266,8 @@ export async function routeParent(path) {
     case 'history': return viewHistory(id), true;
     case 'receivers': return viewReceivers(id), true;
     case 'notifications': return viewNotifications(), true;
+    case 'payments': return viewPayments(), true;
+    case 'invoice': return viewInvoice(id), true;
     case 'settings': return viewSettings(), true;
     case 'privacy': return viewPrivacy(), true;
     case 'link': return viewLink(id || ''), true;
