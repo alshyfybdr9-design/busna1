@@ -4,18 +4,20 @@
 // The panel only ever gets COUNTS and company billing: no child, parent, message, location or
 // parent-payment data reaches this screen. Text comes from copy.js; data is inserted with textContent.
 import { t, fill, plural } from './copy.js';
-import { h, formatPhoneLocal, normalizeSaudiPhone, formatDate, formatShortDate, formatTime } from './util.js';
+import { h, formatPhoneLocal, normalizeSaudiPhone, formatDate, formatShortDate, formatTime, formatAmount } from './util.js';
 import { icon, ltr, toast, render, errorCard, errorText, setFieldError, emptyState, listGroup, listRow, chips, confirmDialog, skeletonCard, sheetDialog } from './ui.js';
 import { ApiError } from './supabase.js';
 import { dash, subStatePill, platformInvoicePill } from './owner.js';
 import { totpQrSvg } from './qr.js';
+import { barChart, stackedBar, monthLabel, dayLabel } from './chart.js';
 
 const PL = t.platform;
 const P = t.added.platform;
 const { pageHead, button, section, table, field, input, select, textarea, put, act, formSheet, clean, money, parseRiyals, riyals } = dash;
 
-const TABS = ['companies', 'plans', 'subscriptions', 'invoices', 'requests', 'log'];
-const TAB_LABEL = { ...PL.tabs, requests: t.added.platformRequests.tab, log: P.tabLog };
+// stage 9: «نظرة عامة» (charts, aggregates only) comes first and is the landing tab
+const TABS = ['overview', 'companies', 'plans', 'subscriptions', 'invoices', 'requests', 'log'];
+const TAB_LABEL = { ...PL.tabs, overview: t.added.charts.platformTab, requests: t.added.platformRequests.tab, log: P.tabLog };
 
 let ctx = null;
 const S = { token: 0, q: '', invFilter: 'open', plans: null, mfaOk: false };
@@ -50,7 +52,7 @@ export async function routePlatform(path) {
   if (!session.is_platform_admin) { location.hash = '#/home'; return true; }
   if (!S.mfaOk && !(await mfaGate(path))) return true;
   const parts = path.split('/').filter(Boolean);
-  let tab = parts[1] || 'companies';
+  let tab = parts[1] || 'overview';
   const id = parts[2] ? decodeURIComponent(parts[2]) : null;
   if (tab === 'company' && id) tab = 'company';
   else if (!TABS.includes(tab)) { location.hash = '#/platform'; return true; }
@@ -143,7 +145,7 @@ async function mfaGate(path) {
 
 function shell(active) {
   const tabs = TABS.map((k) => h('a', { class: 'toptabs__item', role: 'tab', 'aria-selected': String(k === active),
-    href: k === 'companies' ? '#/platform' : `#/platform/${k}` }, TAB_LABEL[k]));
+    href: k === 'overview' ? '#/platform' : `#/platform/${k}` }, TAB_LABEL[k]));
   const account = h('button', { class: 'topbar__btn', type: 'button', 'aria-label': t.added.owner.account }, icon('i-user'));
   account.addEventListener('click', accountSheet);
   const header = h('header', { class: 'topbar topbar--dash' },
@@ -326,7 +328,7 @@ async function viewCompany(main, id, live) {
   const invoices = c.invoices.length ? invoiceTable(c.invoices, { company: false }) : emptyState({ iconName: 'i-card', title: PL.invoices.empty });
 
   put(main, stack(
-    h('div', { class: 'row' }, h('a', { class: 'btn btn--plain btn--sm', href: '#/platform' }, icon('i-chevron-back'), h('span', {}, P.backToCompanies))),
+    h('div', { class: 'row' }, h('a', { class: 'btn btn--plain btn--sm', href: '#/platform/companies' }, icon('i-chevron-back'), h('span', {}, P.backToCompanies))),
     head,
     countStats(c.counts),
     h('div', { class: 'split' },
@@ -643,7 +645,52 @@ async function viewRequests(main, _id, live) {
     privacyNote()));
 }
 
+/** «نظرة عامة»: platform revenue, companies (new per month + subscription states), trips per day. Counts only. */
+async function viewOverview(main, _id, live) {
+  const c = await api('platform_charts');
+  if (!live()) return;
+  const CH = t.added.charts;
+  const last = (a) => a[a.length - 1];
+  const top = c.revenue.reduce((a, x) => (x.halalas > a.halalas ? x : a), c.revenue[0]);
+  const revenue = barChart({
+    label: fill(CH.platformRevenueLabel, { current: money(last(c.revenue).halalas), top: monthLabel(top.month).full, max: money(top.halalas) }),
+    caption: CH.platformRevenue, series: [{ key: 'v', label: CH.platformRevenue, tone: 'soft' }],
+    rows: c.revenue.map((x, i) => ({ ...monthLabel(x.month), values: { v: x.halalas }, current: i === c.revenue.length - 1 })),
+    format: money, short: (n) => formatAmount(n), unit: CH.unitRiyal, emptyText: CH.empty,
+  });
+  const companies = barChart({
+    label: fill(CH.newCompaniesLabel, { n: c.companies.reduce((a, x) => a + x.count, 0) }), caption: CH.newCompanies,
+    series: [{ key: 'v', label: CH.count, tone: 'soft' }],
+    rows: c.companies.map((x, i) => ({ ...monthLabel(x.month), values: { v: x.count }, current: i === c.companies.length - 1 })),
+    format: String, emptyText: CH.empty, height: 120,
+  });
+  const STATES = [['active', 'primary'], ['trial', 'soft'], ['past_due', 'warning'], ['expired', 'danger'], ['suspended', 'gray'], ['other', 'neutral']];
+  const segs = STATES.filter(([k]) => k !== 'other' || c.states.other)
+    .map(([k, tone]) => ({ key: k, label: k === 'other' ? CH.other : PSTATE[k], value: c.states[k] || 0, tone }));
+  const states = stackedBar({
+    label: fill(CH.statesLabel, { list: segs.map((x) => `${x.label} ${x.value}`).join('، ') }), caption: CH.states, segments: segs,
+    format: String, emptyText: CH.empty,
+  });
+  const trips = barChart({
+    label: fill(CH.tripsLabel, { n: c.trips.reduce((a, x) => a + x.count, 0) }), caption: CH.trips,
+    series: [{ key: 'v', label: CH.count, tone: 'primary' }],
+    rows: c.trips.map((x, i) => ({ ...dayLabel(x.day), values: { v: x.count }, empty: !x.count, current: i === c.trips.length - 1 })),
+    format: String, emptyText: CH.empty, height: 120,
+  });
+  const card = (title, key, ...body) => h('section', { class: 'card card--lg stack stack--md', 'data-chart': key }, h('h3', { class: 'text-headline' }, title), ...body);
+  put(main,
+    pageHead(CH.platformTab, CH.privacy),
+    h('div', { class: 'charts-grid', 'data-charts': '' },
+      card(CH.platformRevenue, 'revenue', revenue),
+      card(CH.companies, 'companies', h('p', { class: 'text-subhead text-secondary' }, CH.newCompanies), companies,
+        h('p', { class: 'text-subhead text-secondary' }, CH.states), states),
+      card(CH.activity, 'trips', h('p', { class: 'text-subhead text-secondary' }, CH.trips), trips)));
+}
+
+const PSTATE = t.added.platform.states;
+
 const VIEWS = {
+  overview: viewOverview,
   requests: viewRequests,
   companies: viewCompanies,
   company: viewCompany,

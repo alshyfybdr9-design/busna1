@@ -147,6 +147,26 @@ export function platformRpcs({ PW, fail, isAdmin, companyMember, companyId, usag
       audit(w, p_active ? 'plan.activate' : 'plan.deactivate', 'plan', p.id);
       return null;
     },
+    // stage 9: aggregates only (same shape as public.platform_charts)
+    platform_charts() {
+      const w = admin();
+      const months = [5, 4, 3, 2, 1, 0].map((m) => addMonths(`${today().slice(0, 8)}01`, -m).slice(0, 7));
+      const inMonth = (at, ym) => at && riyadhDay(new Date(at)).slice(0, 7) === ym;
+      const counts = { trial: 0, active: 0, past_due: 0, expired: 0, suspended: 0, other: 0 };
+      w.companies.forEach((c) => { const st = state(c); counts[st in counts ? st : 'other'] += 1; });
+      const history = [120000, 145000, 160000, 190000, 0, 0];   // made-up older months for the demo
+      return {
+        revenue: months.map((ym, i) => ({ month: ym,
+          halalas: history[i] + w.invoices.filter((x) => x.status === 'paid' && inMonth(x.paid_at, ym)).reduce((a, x) => a + x.amount_halalas, 0) })),
+        companies: months.map((ym) => ({ month: ym, count: w.companies.filter((c) => inMonth(c.created_at, ym)).length })),
+        states: counts,
+        trips: Array.from({ length: 14 }, (_, k) => {
+          const day = addDays(today(), k - 13);
+          const dow = new Date(`${day}T12:00:00+03:00`).getUTCDay();   // 5 Fri, 6 Sat: no school
+          return { day, count: dow === 5 || dow === 6 ? 0 : 38 + ((k * 7) % 9) };
+        }),
+      };
+    },
     platform_companies() {
       const w = admin();
       return w.companies.map((c) => ({

@@ -118,9 +118,7 @@ export const inSaudi = (lat, lng) => lat >= SA.minLat && lat <= SA.maxLat && lng
 
 function numberedMarker(n, label, picking) {
   const el = h('span', { class: `map-marker map-marker--home map-marker--num num${picking ? ' is-picking' : ''}`, role: 'img', 'aria-label': label }, String(n));
-  el.style.fontWeight = '700'; // until Design ships .map-marker--num
-  el.style.fontSize = '15px';
-  return L.divIcon({ html: el, className: '', iconSize: [40, 40], iconAnchor: [20, 20] });
+  return L.divIcon({ html: el, className: '', iconSize: [32, 32], iconAnchor: [16, 16] });
 }
 
 /**
@@ -190,7 +188,6 @@ export async function createRouteMap(container, { label = t.a11y.map, onPick = (
     pick(on) {
       picking = !!on;
       container.dataset.picking = picking ? 'true' : 'false';
-      container.style.cursor = picking ? 'crosshair' : '';
     },
     fit,
     invalidate() { map.invalidateSize(); },

@@ -17,6 +17,7 @@ import { qrSvg, drawQr } from './qr.js';
 import { invoiceStatus, money, openTapPayment } from './pay.js';
 import { bubbleList, composer, CHAT_POLL_MS } from './chat.js';
 import { createRouteMap, inSaudi } from './map.js';
+import { barChart, stackedBar, monthLabel as chartMonth, dayLabel as chartDay } from './chart.js';
 
 const O = t.owner;
 const A = t.added.owner;
@@ -422,10 +423,12 @@ function startPolling(main, live, fn, ms = POLL_MS) {
 
 async function viewOverview(main, _id, live) {
   const draw = async () => {
-    const [o, rev] = await Promise.all([api('owner_overview', { p_company: S.company }),
-      api('owner_revenue', { p_company: S.company }).catch(() => null)]);
+    const [o, rev, charts] = await Promise.all([api('owner_overview', { p_company: S.company }),
+      api('owner_revenue', { p_company: S.company }).catch(() => null),
+      api('owner_charts', { p_company: S.company }).catch(() => null)]);
     if (!live()) return;
     o.revenue = rev;
+    o.charts = charts;
     S.role = o.my_role;
     S.companyName = o.company.name;
     S.pending = o.follow_up.pending_students;
@@ -478,7 +481,43 @@ function overviewContent(o) {
 
   // 4. revenue (stage 8: replaces the «المدفوعات» tab; join requests are gone)
   if (o.revenue) out.push(revenueSection(o.revenue));
+  // 5. charts (stage 9)
+  if (o.charts) out.push(ownerCharts(o.charts));
   return out;
+}
+
+const riyalsShort = (halalas) => formatAmount(halalas);
+
+/** «الإيرادات آخر 6 شهور», «الركوب آخر 14 يوم», «الاشتراكات» (owner_charts: counts and sums only). */
+function ownerCharts(c) {
+  const CH = t.added.charts;
+  const months = c.revenue.map((x, i) => ({ ...chartMonth(x.month), values: { v: x.halalas }, current: i === c.revenue.length - 1 }));
+  const top = c.revenue.reduce((a, x) => (x.halalas > a.halalas ? x : a), c.revenue[0]);
+  const revenue = barChart({
+    label: fill(CH.revenueLabel, { current: money(c.revenue.at(-1).halalas), top: chartMonth(top.month).full, max: money(top.halalas) }),
+    caption: CH.revenue, series: [{ key: 'v', label: t.added.revenue.colAmount, tone: 'soft' }], rows: months,
+    format: money, short: riyalsShort, unit: CH.unitRiyal, emptyText: CH.empty,
+  });
+  const days = c.boarding.map((x, i) => ({ ...chartDay(x.day), values: { b: x.boarded, a: x.absent }, empty: !x.trips, current: i === c.boarding.length - 1 }));
+  const sumOf = (k) => c.boarding.reduce((a, x) => a + x[k], 0);
+  const boarding = barChart({
+    label: fill(CH.boardingLabel, { boarded: sumOf('boarded'), absent: sumOf('absent') }), caption: CH.boarding,
+    series: [{ key: 'b', label: CH.boarded, tone: 'primary' }, { key: 'a', label: CH.absent, tone: 'gray' }], rows: days,
+    format: String, emptyText: CH.empty, height: 140,
+  });
+  const sb = c.subscriptions;
+  const subs = stackedBar({
+    label: fill(CH.subsLabel, sb), caption: CH.subs, format: String, emptyText: CH.empty,
+    segments: [{ key: 'active', label: CH.subActive, value: sb.active, tone: 'primary' },
+      { key: 'expired', label: CH.subExpired, value: sb.expired, tone: 'danger' },
+      { key: 'never', label: CH.subNever, value: sb.never, tone: 'neutral' }],
+  });
+  const card = (title, body, key) => h('section', { class: 'card card--lg stack stack--md', 'data-chart': key },
+    h('h4', { class: 'text-headline' }, title), body);
+  return h('section', { class: 'stack stack--sm', 'data-charts': '' },
+    h('h3', { class: 'section-title' }, CH.title),
+    h('div', { class: 'charts-grid' },
+      card(CH.revenue, revenue, 'revenue'), card(CH.boarding, boarding, 'boarding'), card(CH.subs, subs, 'subscriptions')));
 }
 
 function revenueSection(r) {
@@ -1254,10 +1293,9 @@ function destroyRouteMaps() {
 function routeBox(r, setup) {
   const RM = t.added.routeMap;
   const bodyId = `route-body-${r.id}`;
-  const chevron = upIcon(); // «^» while closed; turns over when open
-  chevron.style.transition = 'transform var(--duration-fast, 150ms) ease';
-  const toggle = h('button', { class: 'btn btn--plain btn--icon', type: 'button', 'aria-expanded': 'false', 'aria-controls': bodyId,
-    'aria-label': fill(RM.open, { name: r.name }), 'data-route-toggle': r.id }, chevron);
+  // «^» while closed; .chevron-toggle turns it over when open
+  const toggle = h('button', { class: 'btn btn--plain btn--icon chevron-toggle', type: 'button', 'aria-expanded': 'false', 'aria-controls': bodyId,
+    'aria-label': fill(RM.open, { name: r.name }), 'data-route-toggle': r.id }, icon('i-chevron-down'));
   const body = h('div', { id: bodyId, class: 'stack stack--md', hidden: true });
   const meta = [r.school_name, r.bus_label, plural(r.students, A.studentsCount)].filter(Boolean).join(' · ');
   const box = h('section', { class: 'card card--lg stack stack--md', 'data-route': r.id },
@@ -1272,7 +1310,6 @@ function routeBox(r, setup) {
   const close = () => {
     toggle.setAttribute('aria-expanded', 'false');
     toggle.setAttribute('aria-label', fill(RM.open, { name: r.name }));
-    chevron.style.transform = 'rotate(180deg)';
     body.hidden = true;
     clear(body);
     routeMaps.get(r.id)?.then((m) => m?.destroy()).catch(() => {});
@@ -1282,7 +1319,6 @@ function routeBox(r, setup) {
   const open = () => {
     toggle.setAttribute('aria-expanded', 'true');
     toggle.setAttribute('aria-label', fill(RM.close, { name: r.name }));
-    chevron.style.transform = 'rotate(0deg)';
     body.hidden = false;
     S.openRoutes.add(r.id);
     fillRouteBody(r, setup, body);
@@ -1295,9 +1331,7 @@ function routeBox(r, setup) {
 function fillRouteBody(r, setup, body) {
   const RM = t.added.routeMap;
   const school = setup.schools.find((x) => x.id === r.school_id) || null;
-  const mapEl = h('div', { class: 'map-screen__map', 'data-route-map': r.id });
-  // a fixed-height box for the map (CSSOM; Design to replace with a .route-map class)
-  Object.assign(mapEl.style, { position: 'relative', inset: 'auto', blockSize: '280px', borderRadius: 'var(--radius-md)', overflow: 'hidden' });
+  const mapEl = h('div', { class: 'route-map', 'data-route-map': r.id });
   const tilesNote = h('p', { class: 'text-footnote text-secondary', hidden: true }, RM.tilesFailed);
   const pickBar = h('div', { class: 'banner', role: 'status', hidden: true });
   let editor = null;
@@ -1415,15 +1449,17 @@ function stopsEditor(r, setup, hooks = null) {
           'aria-pressed': picking === i ? 'true' : 'false', 'data-locate': String(i) }, icon('i-locate'));
         locate.addEventListener('click', () => startPick(picking === i ? -1 : i));
       }
-      const row = h('li', { 'data-stop': String(i) }, h('div', { class: 'list-row list-row--tall' },
+      const row = h('li', { 'data-stop': String(i) }, h('div', { class: `list-row list-row--tall${hooks ? ' list-row--stop' : ''}` },
         h('span', { class: 'list-row__icon list-row__icon--soft num', 'aria-hidden': 'true' }, String(i + 1)),
         h('span', { class: 'list-row__body' },
           h('span', { class: 'list-row__title' }, s.name),
           h('span', { class: 'list-row__subtitle' }, kids.length ? `${plural(kids.length, A.studentsCount)}: ${joinNames(kids)}` : A.noStudentsAtStop),
           hooks && (s.lat == null || s.lng == null) ? h('span', { class: 'list-row__subtitle text-danger' }, RM.noLocation) : null),
-        h('span', { class: 'row' }, locate, h('span', { class: 'stack' }, up, down), del)));
-      row.querySelector('.row').style.gap = 'var(--space-1)';
-      row.querySelector('.stack').style.gap = '0';
+        h('span', { class: 'row stop-actions' }, locate, h('span', { class: 'stack' }, up, down), del)));
+      if (!hooks) {
+        row.querySelector('.row').style.gap = 'var(--space-1)';
+        row.querySelector('.stack').style.gap = '0';
+      }
       list.append(row);
       if (focusIdx === i) (focusDir === 'up' ? (up.disabled ? down : up) : (down.disabled ? up : down)).focus();
     });

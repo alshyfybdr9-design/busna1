@@ -332,6 +332,37 @@ export function ownerPayRpcs({ W, PW, fail, me }) {
         }),
       };
     },
+    // stage 9: same shape as public.owner_charts (counts and sums only)
+    owner_charts({ p_company }) {
+      const w = company(p_company);
+      const pw = PW();
+      const today = riyadhDay();
+      const ym = (d) => d.slice(0, 7);
+      const months = [];
+      for (let m = 5; m >= 0; m -= 1) {
+        const d = new Date(`${today.slice(0, 8)}15T12:00:00+03:00`);
+        d.setUTCMonth(d.getUTCMonth() - m);
+        months.push(riyadhDay(d).slice(0, 7));
+      }
+      const history = [980000, 1050000, 1120000, 1190000, 0, 0];   // made-up older months for the demo
+      const act = w.students.filter((s) => s.status === 'active');
+      return {
+        revenue: months.map((m, i) => ({ month: m, halalas: history[i] + pw.invoices
+          .filter((x) => x.status === 'paid' && x.paid_at && ym(riyadhDay(new Date(x.paid_at))) === m).reduce((a, x) => a + x.amount_halalas, 0) })),
+        boarding: Array.from({ length: 14 }, (_, k) => {
+          const day = addDays(today, k - 13);
+          const dow = new Date(`${day}T12:00:00+03:00`).getUTCDay();
+          if (dow === 5 || dow === 6) return { day, trips: 0, boarded: 0, absent: 0 };
+          const absent = 1 + ((k * 5) % 5);
+          return { day, trips: 6, boarded: act.length - absent - (k % 3), absent };
+        }),
+        subscriptions: {
+          active: act.filter((s) => (pw.subs[s.id] || '') >= today).length,
+          expired: act.filter((s) => pw.subs[s.id] && pw.subs[s.id] < today).length,
+          never: act.filter((s) => !pw.subs[s.id]).length,
+        },
+      };
+    },
     owner_subscriptions({ p_company }) {
       const w = company(p_company);
       const today = riyadhDay();

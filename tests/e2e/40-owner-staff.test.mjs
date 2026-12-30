@@ -2,6 +2,7 @@
 // «نظرة عامة», packages + the student cap in «الإعدادات», routes as boxes with a map, and what staff may not do.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { startStack, openBrowser, newDevice, signIn, settle, shot, assertNoLeak, mainText, sleep, PHONES, IDS } from './helpers.mjs';
 
 let stack, browser, owner, staff;
@@ -160,6 +161,27 @@ test('routes: a closed box per route; ^ opens it with a map (numbered stops, sch
   await shot(owner.page, 'owner-a-routes-open');
   await toggle2.click();
   assert.equal(await owner.page.locator('[data-route-map]').count(), 0);
+});
+
+test('«نظرة عامة» charts: revenue 6 months, boarding 14 days, subscriptions; numbers in hidden tables; counts only', async () => {
+  await stack.query(readFileSync(new URL('../../scripts/seed-history.sql', import.meta.url), 'utf8'));
+  await go(owner, '#/company');
+  const charts = owner.page.locator('[data-charts]');
+  await charts.locator('[data-chart="revenue"] svg rect').first().waitFor();
+  assert.equal(await charts.locator('[data-chart="revenue"] .chart__axis').count(), 6);
+  assert.equal(await charts.locator('[data-chart="revenue"] .chart__bar--current').count(), 1);
+  assert.match(await charts.locator('[data-chart="revenue"] [role=img]').getAttribute('aria-label'), /الإيرادات آخر 6 شهور/);
+  const table = await charts.locator('[data-chart="revenue"] table').innerText();
+  assert.match(table, /1,050 ر\.س|1050 ر\.س/);
+  assert.equal(await charts.locator('[data-chart="boarding"] .chart__axis').count(), 14);
+  assert.match(await charts.locator('[data-chart="boarding"] .chart__legend').innerText(), /ركب[\s\S]*غائب/);
+  const subs = await charts.locator('[data-chart="subscriptions"]').innerText();
+  assert.match(subs, /ساري\s*2/);
+  assert.match(subs, /ما اشترك\s*1/);
+  await shot(owner.page, 'owner-a-overview-charts');
+  const body = owner.bodies.filter((b) => b.url.includes('/owner_charts')).at(-1)?.body || '';
+  assert.ok(body.includes('"revenue"'));
+  assert.doesNotMatch(body, /سارة|عمر|لينا|full_name|a5000000/);
 });
 
 test('staff: dashboard without owner-only actions, and the server refuses them', async () => {

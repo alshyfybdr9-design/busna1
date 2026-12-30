@@ -2659,3 +2659,88 @@ button.sheet__grabber:focus-visible { outline-offset: -4px; border-radius: var(-
   white-space: nowrap;
   padding-inline: 2px;
 }
+
+/* =========================================================================
+   charts (code team, stage 9) — web/js/chart.js; tokens only, no gradients, no green.
+   Also Design's pending small items from stage 8: .route-map, .map-marker--num,
+   .chevron-toggle, .list-row--stop.
+   ========================================================================= */
+.chart { margin: 0; display: grid; gap: var(--space-3); }
+.chart__plot { inline-size: 100%; }
+.chart__unit { margin-block-start: calc(-1 * var(--space-2)); font-size: var(--text-footnote); color: var(--color-text-secondary); }
+.chart__svg { display: block; overflow: visible; font-family: inherit; }
+.chart__base { stroke: var(--color-border); stroke-width: 1; }
+.chart__bar--primary { fill: var(--color-primary); }
+.chart__bar--soft { fill: var(--color-primary); fill-opacity: 0.38; }
+.chart__bar--soft.chart__bar--current { fill-opacity: 1; }
+.chart__bar--gray { fill: var(--color-text-tertiary); fill-opacity: 0.55; }
+.chart__value { fill: var(--color-text-secondary); font-weight: var(--weight-medium); }
+.chart__value--current { fill: var(--color-text); font-weight: var(--weight-semibold); }
+.chart__axis { fill: var(--color-text-tertiary); }
+.chart__axis--current { fill: var(--color-text); font-weight: var(--weight-semibold); }
+.chart__empty {
+  padding: var(--space-5) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-fill);
+  color: var(--color-text-secondary);
+  font-size: var(--text-subhead);
+  text-align: center;
+}
+.chart__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-footnote);
+  color: var(--color-text-secondary);
+}
+.chart__key { display: inline-flex; align-items: center; gap: var(--space-2); }
+.chart__key-value { color: var(--color-text); font-weight: var(--weight-semibold); }
+.chart__swatch { display: inline-block; inline-size: 10px; block-size: 10px; border-radius: var(--radius-xs); flex: none; }
+.chart__swatch--primary { background: var(--color-primary); }
+.chart__swatch--soft { background: var(--color-primary); opacity: 0.38; }
+.chart__swatch--gray { background: var(--color-text-tertiary); opacity: 0.55; }
+.chart__swatch--danger { background: var(--color-danger); }
+.chart__swatch--warning { background: var(--color-warning-icon); }
+.chart__swatch--neutral { background: var(--color-fill-strong); }
+.stackbar {
+  display: flex;
+  gap: 2px;
+  block-size: 16px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--color-fill);
+}
+.stackbar__seg { flex: 0 1 0; min-inline-size: 6px; block-size: 100%; border-radius: 0; opacity: 1; }
+.stackbar__seg.chart__swatch--soft { opacity: 0.38; }
+.stackbar__seg.chart__swatch--gray { opacity: 0.55; }
+.charts-grid { display: grid; gap: var(--space-4); }
+@media (min-width: 900px) { .charts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* «المسارات» boxes (stage 8) */
+.route-map {
+  position: relative;
+  block-size: 280px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--color-map-bg);
+}
+.route-map[data-picking="true"] { cursor: crosshair; box-shadow: 0 0 0 2px var(--color-primary); }
+@media (min-width: 900px) { .route-map { block-size: 360px; } }
+.map-marker--num {
+  inline-size: 32px;
+  block-size: 32px;
+  font-size: var(--text-subhead);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+.chevron-toggle .icon { transform: rotate(180deg); transition: transform 150ms ease; }   /* «^» while closed */
+.chevron-toggle[aria-expanded="true"] .icon { transform: rotate(0deg); }
+@media (prefers-reduced-motion: reduce) { .chevron-toggle .icon { transition: none; } }
+.list-row.list-row--stop { flex-wrap: nowrap; align-items: center; }
+.list-row--stop .list-row__body { flex: 1 1 auto; min-inline-size: 0; }
+.list-row--stop .stop-actions { display: flex; align-items: center; gap: 0; flex: none; }
+.list-row--stop .stop-actions .stack { gap: 0; }
+.list-row--stop .stop-actions .btn--icon { min-inline-size: 40px; inline-size: 40px; }

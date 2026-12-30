@@ -2,6 +2,7 @@
 // companies → suspend company B. Then B's owner cannot add a student, but B's running trip keeps working.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { startStack, openBrowser, newDevice, signIn, settle, shot, mainText, PHONES, IDS } from './helpers.mjs';
 import { totp } from '../../scripts/e2e/gateway.mjs';
 
@@ -39,8 +40,28 @@ test('first visit enrolls an authenticator app (QR) and a wrong code is refused'
   assert.ok(secret);
   await admin.page.locator('#mfa-code').fill(totp(secret));
   await admin.page.locator('[data-mfa] button[type=submit]').click();
+  // lands on «نظرة عامة» (stage 9 charts)
+  await admin.page.locator('[data-charts]').waitFor({ timeout: 15000 });
+  await go(admin, '#/platform/companies');
   await admin.page.getByText('مسارات الشمال (تجريبي)').first().waitFor({ timeout: 15000 });
   await shot(admin.page, 'platform-companies');
+});
+
+test('«نظرة عامة»: platform revenue, companies (new per month + states) and trips per day; aggregates only', async () => {
+  await stack.query(readFileSync(new URL('../../scripts/seed-history.sql', import.meta.url), 'utf8'));
+  await go(admin, '#/platform');
+  const charts = admin.page.locator('[data-charts]');
+  await charts.locator('[data-chart="revenue"] svg rect').first().waitFor();
+  assert.equal(await charts.locator('[data-chart="revenue"] .chart__axis').count(), 6);
+  const comp = await charts.locator('[data-chart="companies"]').innerText();
+  for (const re of [/فعّال\s*1/, /تجربة\s*1/, /متأخر السداد\s*1/, /منتهي\s*1/, /موقوف\s*1/]) assert.match(comp, re);
+  assert.equal(await charts.locator('[data-chart="trips"] .chart__axis').count(), 14);
+  const text = await charts.innerText();
+  assert.doesNotMatch(text, /نقل الواحة|مسارات الشمال|شركة سجل/);
+  const body = admin.bodies.filter((b) => b.url.includes('/platform_charts')).at(-1)?.body || '';
+  assert.ok(body.includes('"states"'));
+  assert.doesNotMatch(body, /نقل الواحة|مسارات الشمال|a0000000|b0000000|"name"/);
+  await shot(admin.page, 'platform-overview-charts');
 });
 
 test('a new sign-in asks for the code again (challenge, not enrollment)', async () => {
@@ -49,7 +70,7 @@ test('a new sign-in asks for the code again (challenge, not enrollment)', async 
   await dev.page.locator('[data-mfa=challenge]').waitFor();
   await dev.page.locator('#mfa-code').fill(totp(stack.totpSecret(ADMIN_ID)));
   await dev.page.locator('[data-mfa] button[type=submit]').click();
-  await dev.page.getByText('نقل الواحة (تجريبي)').first().waitFor({ timeout: 15000 });
+  await dev.page.locator('[data-charts]').waitFor({ timeout: 15000 });   // lands on «نظرة عامة»
   await dev.context.close();
 });
 

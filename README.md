@@ -94,6 +94,17 @@ the real REST API. Everything is local and made up; nothing here is used in prod
   `reject_student_request` and the `child_requests` table; the owner «المدفوعات», «التقويم» and
   «التقارير» tabs (their backend functions stay for now).
 
+## Charts (stage 9)
+
+- «نظرة عامة» for the company: «الإيرادات آخر 6 شهور», «الركوب آخر 14 يوم» (ركب / غائب) and «الاشتراكات»
+  from `owner_charts(company)` (owner or staff; counts and sums only, Riyadh months and days).
+- «نظرة عامة» for the platform (now the first tab): platform revenue, new companies per month, the split of
+  subscription states and trips per day from `platform_charts()` (platform admin with aal2; aggregates only).
+- `web/js/chart.js` draws them by hand (SVG, no library): time runs right to left, value labels, a summary
+  `aria-label` and a visually hidden table with the numbers.
+- `scripts/seed-history.sql` (dev only, optional) adds made-up past trips and payments so the charts have
+  something to show: `psql -h 127.0.0.1 -U postgres -d busna_schools --single-transaction -f scripts/seed-history.sql`.
+
 ## Payments in short
 
 1. The parent taps «ادفع» (in the packages sheet of «تجديد الاشتراك»).

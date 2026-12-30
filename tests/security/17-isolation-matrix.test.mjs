@@ -62,6 +62,8 @@ const AUDIENCE = {
   my_subscriptions: 'guardian', child_packages: 'guardian', subscribe_child: 'guardian',
   owner_revenue: 'manager', owner_subscriptions: 'manager', company_student_cap: 'manager',
   set_student_cap: 'owner',
+  // stage 9: charts (counts and sums only)
+  owner_charts: 'manager', platform_charts: 'platform',
 };
 // Functions whose PURPOSE is to add a row to a company the caller does not belong to yet (a parent asking a
 // company to take their child). Their limits are tested in 19-stage7-ux; here they are only checked for leaks.
